@@ -1,0 +1,354 @@
+--!strict
+
+local CollectionService = game:GetService("CollectionService")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local SecurityConfig = require(Shared.SecurityConfig)
+local Types = require(Shared.Types)
+
+local CameraDetection = require(script.Parent.CameraDetection)
+local SuspicionService = require(script.Parent.SuspicionService)
+
+type CameraRuntime = {
+	model: Model,
+	head: Model,
+	lens: BasePart,
+	led: BasePart,
+	cameraId: string,
+	breakerId: string?,
+	settings: Types.CameraSettings,
+	basePivot: CFrame,
+	isPowered: boolean,
+	state: Types.CameraState,
+	elapsed: number,
+	connections: { RBXScriptConnection },
+}
+
+local SecurityCameraService = {}
+
+local cameras: { [Model]: CameraRuntime } = {}
+local started = false
+local detectionAccumulator = 0
+local isBreakerPowerAvailable: (string) -> boolean = function(_breakerId: string): boolean
+	return true
+end
+
+local tagAddedConnection: RBXScriptConnection? = nil
+local tagRemovedConnection: RBXScriptConnection? = nil
+local heartbeatConnection: RBXScriptConnection? = nil
+
+local function getBreakerId(instance: Instance): string?
+	local value = instance:GetAttribute(SecurityConfig.ATTRIBUTES.BREAKER_ID)
+	if typeof(value) == "string" and value ~= "" then
+		return value
+	end
+	return nil
+end
+
+local function readNumberAttribute(
+	instance: Instance,
+	attributeName: string,
+	defaultValue: number,
+	minValue: number,
+	maxValue: number?
+): number
+	local value = instance:GetAttribute(attributeName)
+	if typeof(value) ~= "number" then
+		return defaultValue
+	end
+
+	local result = math.max(minValue, value)
+	if maxValue ~= nil then
+		result = math.min(maxValue, result)
+	end
+
+	return result
+end
+
+local function readCameraSettings(model: Model): Types.CameraSettings
+	return {
+		sweepAngle = readNumberAttribute(
+			model,
+			SecurityConfig.ATTRIBUTES.SWEEP_ANGLE,
+			SecurityConfig.DEFAULT_SWEEP_ANGLE,
+			SecurityConfig.MIN_SWEEP_ANGLE,
+			SecurityConfig.MAX_SWEEP_ANGLE
+		),
+		sweepPeriod = readNumberAttribute(
+			model,
+			SecurityConfig.ATTRIBUTES.SWEEP_PERIOD,
+			SecurityConfig.DEFAULT_SWEEP_PERIOD,
+			SecurityConfig.MIN_SWEEP_PERIOD,
+			nil
+		),
+		viewDistance = readNumberAttribute(
+			model,
+			SecurityConfig.ATTRIBUTES.VIEW_DISTANCE,
+			SecurityConfig.DEFAULT_VIEW_DISTANCE,
+			SecurityConfig.MIN_VIEW_DISTANCE,
+			nil
+		),
+		fieldOfView = readNumberAttribute(
+			model,
+			SecurityConfig.ATTRIBUTES.FIELD_OF_VIEW,
+			SecurityConfig.DEFAULT_FIELD_OF_VIEW,
+			SecurityConfig.MIN_FIELD_OF_VIEW,
+			SecurityConfig.MAX_FIELD_OF_VIEW
+		),
+	}
+end
+
+local function applyLedVisual(led: BasePart, state: Types.CameraState): ()
+	local visual = SecurityConfig.LED_VISUALS[state] :: Types.LedVisual
+
+	for _, child in ipairs(led:GetChildren()) do
+		if child:IsA("SurfaceAppearance") or child:IsA("Texture") or child:IsA("Decal") then
+			child:Destroy()
+		end
+	end
+
+	if led:IsA("MeshPart") and led.TextureID ~= "" then
+		led.TextureID = ""
+	end
+
+	led.Material = visual.material
+	led.Color = visual.color
+	led.Transparency = visual.transparency
+end
+
+local function setCameraState(runtime: CameraRuntime, newState: Types.CameraState): ()
+	if runtime.state == newState then
+		return
+	end
+
+	runtime.state = newState
+	runtime.model:SetAttribute(SecurityConfig.ATTRIBUTES.CAMERA_STATE, newState)
+	applyLedVisual(runtime.led, newState)
+end
+
+local function disableCameraRuntime(runtime: CameraRuntime): ()
+	if not runtime.isPowered then
+		return
+	end
+
+	runtime.isPowered = false
+	setCameraState(runtime, SecurityConfig.CAMERA_STATES.DISABLED)
+	SuspicionService.clearCamera(runtime.cameraId)
+end
+
+local function unregisterCamera(instance: Instance): ()
+	local model = instance :: Model
+	local runtime = cameras[model]
+	if runtime == nil then
+		return
+	end
+
+	cameras[model] = nil
+	SuspicionService.clearCamera(runtime.cameraId)
+
+	for _, connection in ipairs(runtime.connections) do
+		connection:Disconnect()
+	end
+	table.clear(runtime.connections)
+
+	if started then
+		SuspicionService.flush()
+	end
+end
+
+local function registerCamera(instance: Instance): ()
+	if not instance:IsA("Model") then
+		warn("[SecurityCameraService] The SecurityCamera tag must be placed on a Model: " .. instance:GetFullName())
+		return
+	end
+
+	if cameras[instance] ~= nil then
+		return
+	end
+
+	local headInstance = instance:FindFirstChild("CameraHead")
+	if headInstance == nil or not headInstance:IsA("Model") then
+		warn("[SecurityCameraService] Missing CameraHead Model in " .. instance:GetFullName())
+		return
+	end
+	local head = headInstance :: Model
+
+	local lensInstance = head:FindFirstChild("CameraLens")
+	if lensInstance == nil or not lensInstance:IsA("BasePart") then
+		warn("[SecurityCameraService] Missing CameraLens BasePart in " .. instance:GetFullName())
+		return
+	end
+	local lens = lensInstance :: BasePart
+
+	local ledInstance = head:FindFirstChild("StatusLed")
+	if ledInstance == nil or not ledInstance:IsA("BasePart") then
+		warn("[SecurityCameraService] Missing StatusLed BasePart in " .. instance:GetFullName())
+		return
+	end
+	local led = ledInstance :: BasePart
+
+	local breakerId = getBreakerId(instance)
+	local isPowered = true
+	if breakerId ~= nil and not isBreakerPowerAvailable(breakerId) then
+		isPowered = false
+	end
+
+	local initialState: Types.CameraState = if isPowered
+		then SecurityConfig.CAMERA_STATES.IDLE
+		else SecurityConfig.CAMERA_STATES.DISABLED
+
+	local runtime: CameraRuntime = {
+		model = instance,
+		head = head,
+		lens = lens,
+		led = led,
+		cameraId = instance:GetFullName(),
+		breakerId = breakerId,
+		settings = readCameraSettings(instance),
+		basePivot = head:GetPivot(),
+		isPowered = isPowered,
+		state = initialState,
+		elapsed = 0,
+		connections = {},
+	}
+
+	cameras[instance] = runtime
+	instance:SetAttribute(SecurityConfig.ATTRIBUTES.CAMERA_STATE, initialState)
+	applyLedVisual(led, initialState)
+
+	table.insert(
+		runtime.connections,
+		instance.Destroying:Connect(function()
+			unregisterCamera(instance)
+		end)
+	)
+
+	if not isPowered then
+		SuspicionService.clearCamera(runtime.cameraId)
+	end
+end
+
+local function step(deltaTime: number): ()
+	local dt = math.clamp(deltaTime, 0, 0.25)
+	detectionAccumulator += dt
+
+	local shouldDetect = detectionAccumulator >= SecurityConfig.DETECTION_INTERVAL
+	local detectionDelta = 0
+	if shouldDetect then
+		detectionDelta = detectionAccumulator
+		detectionAccumulator = 0
+	end
+
+	local now = os.clock()
+	local players = if shouldDetect then Players:GetPlayers() else nil
+
+	for _, runtime in pairs(cameras) do
+		if runtime.isPowered then
+			runtime.elapsed += dt
+
+			local phase = (math.pi * 2 * runtime.elapsed) / runtime.settings.sweepPeriod
+			local yaw = math.rad(runtime.settings.sweepAngle) * math.sin(phase)
+			local targetPivot = runtime.basePivot * CFrame.Angles(0, yaw, 0)
+			runtime.head:PivotTo(targetPivot)
+
+			if shouldDetect and players ~= nil then
+				local view: CameraDetection.DetectionView = {
+					model = runtime.model,
+					head = runtime.head,
+					lens = runtime.lens,
+					pivot = targetPivot,
+					settings = runtime.settings,
+				}
+
+				local visiblePlayers = CameraDetection.findVisiblePlayers(view, players)
+				local newState = SuspicionService.reportCameraVisibility(
+					runtime.cameraId,
+					visiblePlayers,
+					now,
+					detectionDelta
+				)
+				setCameraState(runtime, newState)
+			end
+		end
+	end
+
+	if shouldDetect then
+		SuspicionService.flush()
+	end
+end
+
+function SecurityCameraService.disableCamerasByBreakerId(breakerId: string): number
+	if breakerId == "" then
+		return 0
+	end
+
+	local disabledCount = 0
+	for _, runtime in pairs(cameras) do
+		if runtime.isPowered and runtime.breakerId == breakerId then
+			disableCameraRuntime(runtime)
+			disabledCount += 1
+		end
+	end
+
+	if disabledCount > 0 then
+		SuspicionService.flush()
+	end
+
+	return disabledCount
+end
+
+function SecurityCameraService.start(powerAvailabilityCheck: ((string) -> boolean)?): ()
+	if started then
+		return
+	end
+
+	started = true
+	detectionAccumulator = 0
+
+	if powerAvailabilityCheck ~= nil then
+		isBreakerPowerAvailable = powerAvailabilityCheck
+	end
+
+	tagAddedConnection = CollectionService:GetInstanceAddedSignal(SecurityConfig.TAGS.SECURITY_CAMERA):Connect(registerCamera)
+	tagRemovedConnection = CollectionService:GetInstanceRemovedSignal(SecurityConfig.TAGS.SECURITY_CAMERA):Connect(unregisterCamera)
+
+	for _, instance in ipairs(CollectionService:GetTagged(SecurityConfig.TAGS.SECURITY_CAMERA)) do
+		registerCamera(instance)
+	end
+
+	heartbeatConnection = RunService.Heartbeat:Connect(step)
+end
+
+function SecurityCameraService.stop(): ()
+	if not started then
+		return
+	end
+
+	started = false
+
+	if tagAddedConnection ~= nil then
+		tagAddedConnection:Disconnect()
+		tagAddedConnection = nil
+	end
+	if tagRemovedConnection ~= nil then
+		tagRemovedConnection:Disconnect()
+		tagRemovedConnection = nil
+	end
+	if heartbeatConnection ~= nil then
+		heartbeatConnection:Disconnect()
+		heartbeatConnection = nil
+	end
+
+	local trackedModels: { Model } = {}
+	for model in pairs(cameras) do
+		table.insert(trackedModels, model)
+	end
+	for _, model in ipairs(trackedModels) do
+		unregisterCamera(model)
+	end
+end
+
+return SecurityCameraService
