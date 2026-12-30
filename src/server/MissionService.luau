@@ -61,6 +61,7 @@ local function latchCompromised(source: string): ()
 	end
 	stealthCompromised = true
 	compromisedSource = source
+	Remotes.publishStealthStatusToAll(true)
 	print(string.format("[MissionService] Full stealth revoked by %s.", source))
 end
 
@@ -86,6 +87,7 @@ local function attachPlayer(player: Player): ()
 	if player.Character ~= nil then
 		record.startedAt = os.clock()
 	end
+	Remotes.publishStealthStatusTo(player, stealthCompromised)
 
 	local existing = characterConnections[player]
 	if existing ~= nil then
@@ -118,6 +120,7 @@ local function resetRoomForRound(): ()
 	InteractionGate.resetForRound()
 	stealthCompromised = false
 	compromisedSource = ""
+	Remotes.publishStealthStatusToAll(false)
 	SecurityStateService.refresh()
 end
 

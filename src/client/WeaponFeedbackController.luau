@@ -38,6 +38,7 @@ local SLIDE_TRAVEL = 0.075
 local SLIDE_HOLD_TIME = 0.04
 
 export type ShotListener = (adsActive: boolean) -> ()
+export type GuardHitListener = (neutralized: boolean) -> ()
 
 type ViewmodelBinding = {
 	rig: Model,
@@ -53,6 +54,7 @@ local binding: ViewmodelBinding? = nil
 local flashSlideHoldUntil = 0
 local muzzleWorldCFrame: CFrame? = nil
 local shotListeners: { ShotListener } = {}
+local guardHitListeners: { GuardHitListener } = {}
 
 local cameraPitchSpring = Spring.new(0, CAMERA_FREQUENCY, CAMERA_DAMPING)
 local cameraYawSpring = Spring.new(0, CAMERA_FREQUENCY, CAMERA_DAMPING)
@@ -145,6 +147,26 @@ function WeaponFeedbackController.onShotFired(callback: ShotListener): () -> ()
 	end
 end
 
+function WeaponFeedbackController.onGuardHit(callback: GuardHitListener): () -> ()
+	local listener = callback
+	table.insert(guardHitListeners, listener)
+	return function()
+		local index = table.find(guardHitListeners, listener)
+		if index ~= nil then
+			table.remove(guardHitListeners, index)
+		end
+	end
+end
+
+function WeaponFeedbackController.notifyGuardHit(neutralized: boolean): ()
+	for _, listener in ipairs(guardHitListeners) do
+		local ok, err = pcall(listener, neutralized)
+		if not ok then
+			warn("[WeaponFeedbackController] Guard hit listener failed: " .. tostring(err))
+		end
+	end
+end
+
 function WeaponFeedbackController.playShot(adsActive: boolean): ()
 	if not started then
 		return
@@ -224,6 +246,7 @@ function WeaponFeedbackController.stop(): ()
 	RunService:UnbindFromRenderStep(RENDER_BIND_NAME)
 	WeaponFeedbackController.reset()
 	table.clear(shotListeners)
+	table.clear(guardHitListeners)
 	binding = nil
 	muzzleWorldCFrame = nil
 end

@@ -15,6 +15,10 @@ local FLASH_DURATION = 0.04
 local TRACER_LIFETIME = 0.09
 local MAX_TRACER_RIGS = 8
 local MAX_IMPACT_RIGS = 8
+local MUZZLE_SMOKE_COLOR = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(205, 210, 216)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(150, 158, 168)),
+})
 
 local FLASH_COLOR = Color3.fromRGB(255, 205, 120)
 local TRACER_COLOR = Color3.fromRGB(255, 232, 180)
@@ -56,6 +60,8 @@ local flashFlareB: Part? = nil
 local flashLight: PointLight? = nil
 local flashUntil = 0
 local flashRoll = 0
+local smokePart: Part? = nil
+local smokeEmitter: ParticleEmitter? = nil
 
 local tracerPool: { TracerRig } = {}
 local impactPool: { ImpactRig } = {}
@@ -150,6 +156,65 @@ local function ensureFxFolder(): Folder?
 	folder.Parent = Workspace
 	fxFolder = folder
 	return folder
+end
+
+local function ensureMuzzleSmoke(): boolean
+	local part = smokePart
+	local emitter = smokeEmitter
+	if
+		part ~= nil
+		and part.Parent ~= nil
+		and emitter ~= nil
+		and emitter.Parent ~= nil
+	then
+		return true
+	end
+	local folder = ensureFxFolder()
+	if folder == nil then
+		return false
+	end
+
+	part = Instance.new("Part")
+	part.Name = "MuzzleSmokeEmitter"
+	part.Anchored = true
+	part.CanCollide = false
+	part.CanQuery = false
+	part.CanTouch = false
+	part.CastShadow = false
+	part.Massless = true
+	part.Transparency = 1
+	part.Size = Vector3.new(0.05, 0.05, 0.05)
+	part.CFrame = CFrame.new(0, -1000, 0)
+	part.Parent = folder
+
+	emitter = Instance.new("ParticleEmitter")
+	emitter.Name = "MuzzleSmoke"
+	emitter.Enabled = false
+	emitter.Rate = 0
+	emitter.Lifetime = NumberRange.new(0.25, 0.45)
+	emitter.Speed = NumberRange.new(1.2, 2.4)
+	emitter.SpreadAngle = Vector2.new(14, 14)
+	emitter.Acceleration = Vector3.new(0, 2, 0)
+	emitter.Drag = 3
+	emitter.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.015),
+		NumberSequenceKeypoint.new(0.5, 0.07),
+		NumberSequenceKeypoint.new(1, 0.1),
+	})
+	emitter.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.55),
+		NumberSequenceKeypoint.new(0.45, 0.75),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	emitter.Color = MUZZLE_SMOKE_COLOR
+	emitter.LightEmission = 0
+	emitter.LightInfluence = 0.4
+	emitter.EmissionDirection = Enum.NormalId.Front
+	emitter.Parent = part
+
+	smokePart = part
+	smokeEmitter = emitter
+	return true
 end
 
 local function createTracerRig(): TracerRig?
@@ -367,6 +432,20 @@ function WeaponEffectsController.playMuzzleFlash(_adsActive: boolean): ()
 	flashRoll = rng:NextNumber(0, math.pi * 2)
 end
 
+function WeaponEffectsController.playMuzzleSmoke(): ()
+	if not started or not ensureMuzzleSmoke() then
+		return
+	end
+	local muzzleCFrame = WeaponFeedbackController.getMuzzleCFrame()
+	local part = smokePart
+	local emitter = smokeEmitter
+	if muzzleCFrame == nil or part == nil or emitter == nil then
+		return
+	end
+	part.CFrame = muzzleCFrame
+	emitter:Emit(rng:NextInteger(3, 5))
+end
+
 function WeaponEffectsController.playTracer(from: Vector3, to: Vector3): ()
 	if not started then
 		return
@@ -426,6 +505,10 @@ function WeaponEffectsController.reset(): ()
 			rig.emitter:Clear()
 		end
 	end
+	local emitter = smokeEmitter
+	if emitter ~= nil and emitter.Parent ~= nil then
+		emitter:Clear()
+	end
 end
 
 function WeaponEffectsController.start(): ()
@@ -437,6 +520,7 @@ function WeaponEffectsController.start(): ()
 	ensureFlashFolder()
 	shotUnsubscribe = WeaponFeedbackController.onShotFired(function(adsActive: boolean)
 		WeaponEffectsController.playMuzzleFlash(adsActive)
+		WeaponEffectsController.playMuzzleSmoke()
 	end)
 	RunService:BindToRenderStep(RENDER_BIND_NAME, Enum.RenderPriority.Camera.Value + 4, onRenderStep)
 end
@@ -460,6 +544,8 @@ function WeaponEffectsController.stop(): ()
 	flashFlareA = nil
 	flashFlareB = nil
 	flashLight = nil
+	smokePart = nil
+	smokeEmitter = nil
 	table.clear(tracerPool)
 	table.clear(impactPool)
 	impactCursor = 0

@@ -15,6 +15,7 @@ export type GuardRig = {
 	animator: Animator?,
 	neckJoint: Instance?,
 	waistJoint: Instance?,
+	flashlight: SpotLight?,
 	currentYaw: number,
 	currentPitch: number,
 	neckOffset: CFrame,
@@ -40,6 +41,38 @@ end
 
 local function isSupportedJoint(joint: Instance?): boolean
 	return joint ~= nil and (joint:IsA("AnimationConstraint") or joint:IsA("Motor6D"))
+end
+
+local function ensureFlashlight(head: BasePart?): SpotLight?
+	if head == nil then
+		return nil
+	end
+	local existing = head:FindFirstChild("GuardFlashlight", true)
+	if existing ~= nil and existing:IsA("SpotLight") then
+		return existing
+	end
+	local attachment = head:FindFirstChild("FlashlightAttachment")
+	if attachment == nil or not attachment:IsA("Attachment") then
+		if attachment ~= nil then
+			attachment:Destroy()
+		end
+		local newAttachment = Instance.new("Attachment")
+		newAttachment.Name = "FlashlightAttachment"
+		newAttachment.CFrame = CFrame.new(0, 0.05, -0.7) * CFrame.Angles(math.rad(-5), 0, 0)
+		newAttachment.Parent = head
+		attachment = newAttachment
+	end
+	local light = Instance.new("SpotLight")
+	light.Name = "GuardFlashlight"
+	light.Face = Enum.NormalId.Front
+	light.Angle = 58
+	light.Range = 20
+	light.Brightness = 1.4
+	light.Color = Color3.fromRGB(255, 238, 210)
+	light.Shadows = true
+	light.Enabled = true
+	light.Parent = attachment
+	return light
 end
 
 local function applyOffset(joint: Instance?, offset: CFrame): CFrame
@@ -137,6 +170,7 @@ function GuardRig.new(model: Model): GuardRig?
 		animator = animator,
 		neckJoint = neckJoint,
 		waistJoint = waistJoint,
+		flashlight = ensureFlashlight(head),
 		currentYaw = 0,
 		currentPitch = 0,
 		neckOffset = CFrame.identity,
@@ -160,6 +194,14 @@ function GuardRig.new(model: Model): GuardRig?
 	end)
 
 	return rig
+end
+
+function GuardRig.setFlashlightEnabled(rig: GuardRig, enabled: boolean): ()
+	local light = rig.flashlight
+	if light == nil or light.Parent == nil then
+		return
+	end
+	light.Enabled = enabled
 end
 
 function GuardRig.getTotalYawOffset(rig: GuardRig): number
@@ -269,6 +311,10 @@ function GuardRig.destroy(rig: GuardRig): ()
 	rig.offsetApplied = false
 	rig.neckJoint = nil
 	rig.waistJoint = nil
+	if rig.flashlight ~= nil and rig.flashlight.Parent ~= nil then
+		rig.flashlight.Enabled = false
+	end
+	rig.flashlight = nil
 
 	if rig.humanoid.Parent ~= nil then
 		rig.humanoid.AutoRotate = true

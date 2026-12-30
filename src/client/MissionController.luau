@@ -8,6 +8,7 @@ local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Remotes = require(Shared.Remotes)
+local Spring = require(Shared.Spring)
 local Types = require(Shared.Types)
 local UiTheme = require(Shared.UiTheme)
 
@@ -19,7 +20,14 @@ type OverlayMode = "None" | "Failed" | "Complete"
 
 local COLORS = UiTheme.COLORS
 local CURSOR_RENDER_BIND_NAME = "BlockBreachMissionCursor"
+local COMPLETE_RENDER_BIND_NAME = "BlockBreachMissionCompleteAnim"
 local RESTART_FALLBACK_TIME = 2.0
+
+local PAYOUT_COUNT_DURATION = 1.15
+local SEAL_FADE_TIME = 0.18
+local SEAL_SPRING_FREQUENCY = 7.5
+local SEAL_SPRING_DAMPING = 0.55
+local SEAL_START_SCALE = 0.35
 
 local MissionController = {}
 
@@ -38,6 +46,17 @@ local completeLootValue: TextLabel? = nil
 local completeTimeValue: TextLabel? = nil
 local completeStealthValue: TextLabel? = nil
 local completePayoutValue: TextLabel? = nil
+local stealthSeal: CanvasGroup? = nil
+local stealthSealLabel: TextLabel? = nil
+local stealthSealStroke: UIStroke? = nil
+local stealthSealScale: UIScale? = nil
+local completeResult: Types.MissionResult? = nil
+local payoutAnimStartedAt = 0
+local payoutAnimActive = false
+local sealFadeStartedAt = 0
+local completeAnimBound = false
+
+local sealScaleSpring: Spring.Spring<number> = Spring.new(1, SEAL_SPRING_FREQUENCY, SEAL_SPRING_DAMPING)
 
 local characterAddedConnection: RBXScriptConnection? = nil
 local missionConnection: RBXScriptConnection? = nil
@@ -155,7 +174,7 @@ local function readMissionResult(raw: unknown): Types.MissionResult?
 	}
 end
 
-local function createStatRow(parent: Instance, order: number, labelText: string): (TextLabel, TextLabel)
+local function createStatRow(parent: Instance, order: number, labelText: string): (TextLabel, TextLabel, Frame)
 	local row = Instance.new("Frame")
 	row.Name = labelText .. "Row"
 	row.LayoutOrder = order
@@ -186,7 +205,7 @@ local function createStatRow(parent: Instance, order: number, labelText: string)
 	value.Parent = row
 	configureText(value, 18, 8)
 
-	return label, value
+	return label, value, row
 end
 
 local function buildCompletePanel(overlay: Frame): ()
@@ -270,12 +289,45 @@ local function buildCompletePanel(overlay: Frame): ()
 
 	local _, lootValue = createStatRow(stats, 1, "LOOT TOTAL")
 	local _, timeValue = createStatRow(stats, 2, "TIME")
-	local _, stealthValue = createStatRow(stats, 3, "STEALTH")
+	local _, stealthValue, stealthRow = createStatRow(stats, 3, "STEALTH")
 	local _, payoutValue = createStatRow(stats, 4, "TOTAL PAYOUT")
 	completeLootValue = lootValue
 	completeTimeValue = timeValue
 	completeStealthValue = stealthValue
 	completePayoutValue = payoutValue
+	stealthValue.Visible = false
+
+	local seal = Instance.new("CanvasGroup")
+	seal.Name = "StealthSeal"
+	seal.AnchorPoint = Vector2.new(1, 0.5)
+	seal.Position = UDim2.fromScale(1, 0.5)
+	seal.Size = UDim2.fromScale(0.59, 0.82)
+	seal.BackgroundColor3 = COLORS.Background
+	seal.BackgroundTransparency = 0.08
+	seal.BorderSizePixel = 0
+	seal.ZIndex = 23
+	seal.Visible = false
+	seal.Parent = stealthRow
+	addCorner(seal, 4)
+	local sealStroke = addStroke(seal, COLORS.Safe, 1.5, 0.05)
+	local sealLabel = Instance.new("TextLabel")
+	sealLabel.Name = "SealLabel"
+	sealLabel.Size = UDim2.fromScale(1, 1)
+	sealLabel.Text = "FULL STEALTH"
+	sealLabel.TextColor3 = COLORS.Safe
+	sealLabel.TextXAlignment = Enum.TextXAlignment.Center
+	sealLabel.TextYAlignment = Enum.TextYAlignment.Center
+	sealLabel.ZIndex = 24
+	sealLabel.Parent = seal
+	configureText(sealLabel, 14, 7)
+	local sealScale = Instance.new("UIScale")
+	sealScale.Scale = 1
+	sealScale.Parent = seal
+
+	stealthSeal = seal
+	stealthSealLabel = sealLabel
+	stealthSealStroke = sealStroke
+	stealthSealScale = sealScale
 
 	local button = Instance.new("TextButton")
 	button.Name = "PlayAgainButton"
@@ -458,7 +510,90 @@ local function resetRestartButtons(): ()
 	end
 end
 
+local function stopCompleteAnimation(): ()
+	payoutAnimActive = false
+	if completeAnimBound then
+		completeAnimBound = false
+		RunService:UnbindFromRenderStep(COMPLETE_RENDER_BIND_NAME)
+	end
+end
+
+local function onCompleteRenderStep(deltaTime: number): ()
+	if not started or overlayMode ~= "Complete" then
+		return
+	end
+	local result = completeResult
+	if result == nil then
+		return
+	end
+	local dt = math.clamp(deltaTime, 0, 0.1)
+	local now = os.clock()
+
+	sealScaleSpring.Target = 1
+	sealScaleSpring:Step(dt)
+	local seal = stealthSeal
+	if seal ~= nil and seal.Parent ~= nil then
+		local scale = stealthSealScale
+		if scale ~= nil then
+			scale.Scale = math.max(0.05, sealScaleSpring.Value)
+		end
+		local fade = math.clamp((now - sealFadeStartedAt) / SEAL_FADE_TIME, 0, 1)
+		seal.GroupTransparency = 1 - fade
+	end
+
+	local payoutLabel = completePayoutValue
+	if payoutLabel ~= nil and payoutLabel.Parent ~= nil and payoutAnimActive then
+		local progress = math.clamp((now - payoutAnimStartedAt) / PAYOUT_COUNT_DURATION, 0, 1)
+		local eased = 1 - (1 - progress) * (1 - progress) * (1 - progress)
+		if progress >= 1 then
+			payoutAnimActive = false
+			payoutLabel.Text = formatMoney(result.totalPayout)
+			payoutLabel.TextColor3 = COLORS.Safe
+		else
+			payoutLabel.Text = formatMoney(result.totalPayout * eased)
+			payoutLabel.TextColor3 = COLORS.TextPrimary:Lerp(COLORS.Safe, progress)
+		end
+	end
+end
+
+local function ensureCompleteAnimationBinding(): ()
+	if completeAnimBound then
+		return
+	end
+	completeAnimBound = true
+	RunService:BindToRenderStep(
+		COMPLETE_RENDER_BIND_NAME,
+		Enum.RenderPriority.Camera.Value + 5,
+		onCompleteRenderStep
+	)
+end
+
+local function applySealStatic(result: Types.MissionResult): ()
+	local seal = stealthSeal
+	local sealLabel = stealthSealLabel
+	local sealStroke = stealthSealStroke
+	local scale = stealthSealScale
+	if seal == nil or sealLabel == nil or sealStroke == nil then
+		return
+	end
+	if result.fullStealth then
+		sealLabel.Text = "FULL STEALTH +" .. formatMoney(result.stealthBonus)
+		sealLabel.TextColor3 = COLORS.Safe
+		sealStroke.Color = COLORS.Safe
+	else
+		sealLabel.Text = "LOUD // NO BONUS"
+		sealLabel.TextColor3 = COLORS.Danger
+		sealStroke.Color = COLORS.Danger
+	end
+	seal.Visible = true
+	seal.GroupTransparency = 0
+	if scale ~= nil then
+		scale.Scale = 1
+	end
+end
+
 local function updateCompleteSummary(result: Types.MissionResult): ()
+	completeResult = result
 	if completeLootValue ~= nil then
 		completeLootValue.Text = formatMoney(result.lootTotal)
 		completeLootValue.TextColor3 = COLORS.TextPrimary
@@ -467,19 +602,58 @@ local function updateCompleteSummary(result: Types.MissionResult): ()
 		completeTimeValue.Text = formatDuration(result.elapsedTime)
 		completeTimeValue.TextColor3 = COLORS.TextPrimary
 	end
-	if completeStealthValue ~= nil then
-		if result.fullStealth then
-			completeStealthValue.Text = "FULL STEALTH BONUS +" .. formatMoney(result.stealthBonus)
-			completeStealthValue.TextColor3 = COLORS.Safe
-		else
-			completeStealthValue.Text = "LOUD // NO BONUS"
-			completeStealthValue.TextColor3 = COLORS.Danger
-		end
-	end
+	applySealStatic(result)
+	sealScaleSpring:SnapTo(1)
 	if completePayoutValue ~= nil then
 		completePayoutValue.Text = formatMoney(result.totalPayout)
 		completePayoutValue.TextColor3 = COLORS.Safe
 	end
+	payoutAnimActive = false
+end
+
+local function startCompleteReveal(result: Types.MissionResult): ()
+	local now = os.clock()
+	completeResult = result
+	if completeLootValue ~= nil then
+		completeLootValue.Text = formatMoney(result.lootTotal)
+		completeLootValue.TextColor3 = COLORS.TextPrimary
+	end
+	if completeTimeValue ~= nil then
+		completeTimeValue.Text = formatDuration(result.elapsedTime)
+		completeTimeValue.TextColor3 = COLORS.TextPrimary
+	end
+
+	local seal = stealthSeal
+	local sealLabel = stealthSealLabel
+	local sealStroke = stealthSealStroke
+	local scale = stealthSealScale
+	if seal ~= nil and sealLabel ~= nil and sealStroke ~= nil then
+		if result.fullStealth then
+			sealLabel.Text = "FULL STEALTH +" .. formatMoney(result.stealthBonus)
+			sealLabel.TextColor3 = COLORS.Safe
+			sealStroke.Color = COLORS.Safe
+		else
+			sealLabel.Text = "LOUD // NO BONUS"
+			sealLabel.TextColor3 = COLORS.Danger
+			sealStroke.Color = COLORS.Danger
+		end
+		seal.Visible = true
+		seal.GroupTransparency = 1
+		if scale ~= nil then
+			scale.Scale = SEAL_START_SCALE
+		end
+		sealScaleSpring:SnapTo(SEAL_START_SCALE)
+		sealScaleSpring.Target = 1
+		sealFadeStartedAt = now
+	end
+
+	if completePayoutValue ~= nil then
+		completePayoutValue.Text = "$0"
+		completePayoutValue.TextColor3 = COLORS.TextPrimary
+	end
+	payoutAnimStartedAt = now
+	payoutAnimActive = true
+	ensureCompleteAnimationBinding()
 end
 
 local function setOverlayMode(newMode: OverlayMode, result: Types.MissionResult?): ()
@@ -491,8 +665,8 @@ local function setOverlayMode(newMode: OverlayMode, result: Types.MissionResult?
 	end
 
 	overlayMode = newMode
-	if newMode == "Complete" and result ~= nil then
-		updateCompleteSummary(result)
+	if newMode ~= "Complete" then
+		stopCompleteAnimation()
 	end
 
 	local failed = failedOverlay
@@ -502,6 +676,9 @@ local function setOverlayMode(newMode: OverlayMode, result: Types.MissionResult?
 	local completed = completeOverlay
 	if completed ~= nil and completed.Parent ~= nil then
 		completed.Visible = overlayMode == "Complete"
+	end
+	if newMode == "Complete" and result ~= nil then
+		startCompleteReveal(result)
 	end
 
 	local player = localPlayer
@@ -635,6 +812,7 @@ function MissionController.stop(): ()
 	end
 	setCursorOverride(false)
 	TabletController.setInputLocked(false)
+	stopCompleteAnimation()
 
 	if gui ~= nil then
 		gui:Destroy()
@@ -648,6 +826,14 @@ function MissionController.stop(): ()
 	completeTimeValue = nil
 	completeStealthValue = nil
 	completePayoutValue = nil
+	stealthSeal = nil
+	stealthSealLabel = nil
+	stealthSealStroke = nil
+	stealthSealScale = nil
+	completeResult = nil
+	payoutAnimActive = false
+	sealFadeStartedAt = 0
+	sealScaleSpring:SnapTo(1)
 	overlayMode = "None"
 	restartPending = false
 	local player = localPlayer

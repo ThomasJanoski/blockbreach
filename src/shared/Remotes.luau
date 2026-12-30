@@ -25,6 +25,7 @@ local REQUEST_DEPOSIT_LOOT_NAME = "RequestDepositLoot"
 local REQUEST_EXTRACT_NAME = "RequestExtract"
 local REQUEST_LOOT_STATE_NAME = "RequestLootState"
 local LOOT_STATE_UPDATED_NAME = "LootStateUpdated"
+local STEALTH_STATUS_UPDATED_NAME = "StealthStatusUpdated"
 
 local Remotes = {}
 
@@ -89,6 +90,7 @@ local requestDepositLoot: RemoteEvent
 local requestExtract: RemoteEvent
 local requestLootState: RemoteEvent
 local lootStateUpdated: RemoteEvent
+local stealthStatusUpdated: RemoteEvent
 
 if RunService:IsServer() then
 	local folder = getOrCreateFolder()
@@ -111,6 +113,7 @@ if RunService:IsServer() then
 	requestExtract = getOrCreateEvent(folder, REQUEST_EXTRACT_NAME)
 	requestLootState = getOrCreateEvent(folder, REQUEST_LOOT_STATE_NAME)
 	lootStateUpdated = getOrCreateEvent(folder, LOOT_STATE_UPDATED_NAME)
+	stealthStatusUpdated = getOrCreateEvent(folder, STEALTH_STATUS_UPDATED_NAME)
 else
 	local folder = waitForFolder()
 	suspicionUpdated = waitForEvent(folder, SUSPICION_UPDATED_NAME)
@@ -132,6 +135,7 @@ else
 	requestExtract = waitForEvent(folder, REQUEST_EXTRACT_NAME)
 	requestLootState = waitForEvent(folder, REQUEST_LOOT_STATE_NAME)
 	lootStateUpdated = waitForEvent(folder, LOOT_STATE_UPDATED_NAME)
+	stealthStatusUpdated = waitForEvent(folder, STEALTH_STATUS_UPDATED_NAME)
 end
 
 function Remotes.getSuspicionUpdated(): RemoteEvent
@@ -292,6 +296,18 @@ end
 
 function Remotes.publishLootStateToAll(snapshot: Types.LootSnapshot): ()
 	lootStateUpdated:FireAllClients(snapshot)
+end
+
+function Remotes.getStealthStatusUpdated(): RemoteEvent
+	return stealthStatusUpdated
+end
+
+function Remotes.publishStealthStatusToAll(compromised: boolean): ()
+	stealthStatusUpdated:FireAllClients(compromised)
+end
+
+function Remotes.publishStealthStatusTo(player: Player, compromised: boolean): ()
+	stealthStatusUpdated:FireClient(player, compromised)
 end
 
 return Remotes

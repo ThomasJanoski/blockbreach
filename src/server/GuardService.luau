@@ -383,6 +383,7 @@ local function registerGuard(instance: Instance): ()
 
 	guards[model] = runtime
 	activeGuardIds[guardId] = model
+	GuardRig.setFlashlightEnabled(rig, true)
 
 	model:SetAttribute(StealthConfig.ATTRIBUTES.GUARD_STATE, "Patrol")
 	model:SetAttribute(StealthConfig.ATTRIBUTES.GUARD_HEALTH, maxHealth)
@@ -540,6 +541,7 @@ local function updateGuardDetection(runtime: GuardRuntime, now: number, detectio
 		runtime.lastState = newState
 		runtime.model:SetAttribute(StealthConfig.ATTRIBUTES.GUARD_STATE, newState)
 		applyStateVisual(runtime, newState)
+		GuardRig.setFlashlightEnabled(runtime.rig, newState ~= "Neutralized")
 
 		if StealthConfig.DEBUG_GUARD then
 			print(
@@ -726,6 +728,7 @@ local function resetGuard(runtime: GuardRuntime): ()
 	if rig ~= nil then
 		runtime.rig = rig
 		runtime.head = rig.head
+		GuardRig.setFlashlightEnabled(rig, true)
 	else
 		warn(string.format("[GuardService] Failed to rebuild GuardRig for %s.", model:GetFullName()))
 	end

@@ -50,6 +50,10 @@ local ACTION_DEFINITIONS: { ActionDefinition } = {
 		name = "DropLoot",
 		keyCodes = { Enum.KeyCode.G },
 	},
+	{
+		name = "InspectWeapon",
+		keyCodes = { Enum.KeyCode.Y },
+	},
 }
 
 local INTERACT_ACTION: ActionDefinition = {

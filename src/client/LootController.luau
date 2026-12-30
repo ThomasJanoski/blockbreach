@@ -24,6 +24,8 @@ export type PickupCandidate = {
 
 local SNAPSHOT_REQUEST_INTERVAL = 0.25
 
+export type ChangedCallback = (Types.LootSnapshot) -> ()
+
 local LootController = {}
 
 local started = false
@@ -43,6 +45,16 @@ local currentSnapshot: Types.LootSnapshot = {
 
 local hudHandle: LootHud.LootHudHandle? = nil
 local snapshotConnection: RBXScriptConnection? = nil
+local listeners: { ChangedCallback } = {}
+
+local function emitChanged(): ()
+	for _, callback in ipairs(listeners) do
+		local ok, err = pcall(callback, currentSnapshot)
+		if not ok then
+			warn("[LootController] Changed listener failed: " .. tostring(err))
+		end
+	end
+end
 
 local function isFiniteNumber(value: number): boolean
 	return value == value and value ~= math.huge and value ~= -math.huge
@@ -192,6 +204,17 @@ function LootController.getLoadRatio(): number
 	return math.clamp(currentSnapshot.carriedWeight / capacity, 0, 1)
 end
 
+function LootController.onChanged(callback: ChangedCallback): () -> ()
+	local listener = callback
+	table.insert(listeners, listener)
+	return function()
+		local index = table.find(listeners, listener)
+		if index ~= nil then
+			table.remove(listeners, index)
+		end
+	end
+end
+
 function LootController.findPickupCandidate(player: Player): PickupCandidate?
 	local character = player.Character
 	if character == nil then
@@ -295,6 +318,7 @@ function LootController.start(): ()
 			currentHud.setVisible(true)
 			currentHud.update(currentSnapshot)
 		end
+		emitChanged()
 	end)
 
 	Remotes.sendRequestLootState()
@@ -328,6 +352,7 @@ function LootController.stop(): ()
 	if hud ~= nil then
 		hud.destroy()
 	end
+	table.clear(listeners)
 	hasReceivedSnapshot = false
 end
 

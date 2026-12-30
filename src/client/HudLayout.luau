@@ -2,7 +2,7 @@
 
 local Players = game:GetService("Players")
 
-export type SlotName = "TopCenter" | "BottomLeft" | "BottomRight"
+export type SlotName = "TopCenter" | "TopBanner" | "BottomLeft" | "BottomRight"
 
 local ROOT_NAME = "BlockBreachHud"
 
@@ -46,6 +46,10 @@ local function ensureSlot(root: ScreenGui, slotName: SlotName): Frame
 		slot.AnchorPoint = Vector2.new(0.5, 0)
 		slot.Position = UDim2.fromScale(0.5, 0.035)
 		slot.Size = UDim2.new(0.26, 0, 0, 12)
+	elseif slotName == "TopBanner" then
+		slot.AnchorPoint = Vector2.new(0.5, 0)
+		slot.Position = UDim2.fromScale(0.5, 0.075)
+		slot.Size = UDim2.fromScale(0.46, 0.052)
 	elseif slotName == "BottomLeft" then
 		slot.AnchorPoint = Vector2.new(0, 1)
 		slot.Position = UDim2.fromScale(0.03, 0.955)

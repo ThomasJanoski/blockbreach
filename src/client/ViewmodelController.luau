@@ -12,6 +12,7 @@ local FirstPersonController = require(script.Parent.FirstPersonController)
 local InputController = require(script.Parent.InputController)
 local LootController = require(script.Parent.LootController)
 local SoundHelper = require(script.Parent.SoundHelper)
+local ViewmodelAnimator = require(script.Parent.ViewmodelAnimator)
 local WeaponFeedbackController = require(script.Parent.WeaponFeedbackController)
 
 local TEMPLATE_FOLDER_NAME = "Viewmodels"
@@ -20,7 +21,9 @@ local RENDER_BIND_NAME = "BlockBreachViewmodel"
 
 local BASE_FOV = 70
 local ADS_FOV = 56
-local ADS_SIGHT_DISTANCE = 1.2
+local ADS_SIGHT_DISTANCE = 0.82
+local ADS_BLEND_FREQUENCY = 18
+local ADS_BLEND_DAMPING = 1
 local WALK_SPEED_REFERENCE = 16
 
 local SPRING_FREQUENCY = 12
@@ -30,7 +33,7 @@ local SWAY_DAMPING = 0.85
 local FOV_FREQUENCY = 9
 local FOV_DAMPING = 1
 
-local HIP_POSE = CFrame.new(0.34, -0.3, -1.24) * CFrame.Angles(math.rad(2), math.rad(-7), math.rad(-3))
+local HIP_POSE = CFrame.new(0.27, -0.235, -0.82) * CFrame.Angles(math.rad(2), math.rad(-7), math.rad(-2.5))
 local HOLSTERED_POSE = CFrame.new(0.55, -1.25, -1.05) * CFrame.Angles(math.rad(-35), math.rad(10), math.rad(8))
 local TABLET_LOW_POSE = CFrame.new(0.46, -1.05, -1.22) * CFrame.Angles(math.rad(-28), math.rad(6), math.rad(4))
 
@@ -54,7 +57,6 @@ local LOAD_BOB_AMPLITUDE_GAIN = 0.55
 local LOAD_BOB_FREQUENCY_DROP = 0.12
 local LOAD_POSITION_OFFSET = Vector3.new(0.008, -0.03, 0.012)
 local LOAD_ROTATION_OFFSET = Vector3.new(math.rad(2.4), math.rad(0.6), math.rad(1.1))
-local ADS_LOAD_SCALE = 0.35
 
 local ViewmodelController = {}
 
@@ -66,6 +68,8 @@ local aimAttachment: Attachment? = nil
 local aimLocalCFrame = CFrame.identity
 local slideRoot: BasePart | Model? = nil
 local slideRestOffset = CFrame.identity
+local magazineRoot: Model? = nil
+local magazineRestOffset = CFrame.identity
 local muzzleAttachment: Attachment? = nil
 local equippedListeners: { (boolean) -> () } = {}
 
@@ -75,11 +79,14 @@ local swayPositionSpring: Spring.Spring<Vector3> = Spring.new(Vector3.zero, SWAY
 local swayRotationSpring: Spring.Spring<Vector3> = Spring.new(Vector3.zero, SWAY_FREQUENCY, SWAY_DAMPING)
 local fovSpring: Spring.Spring<number> = Spring.new(BASE_FOV, FOV_FREQUENCY, FOV_DAMPING)
 local loadSpring: Spring.Spring<number> = Spring.new(0, LOAD_FREQUENCY, LOAD_DAMPING)
+local adsBlendSpring: Spring.Spring<number> = Spring.new(0, ADS_BLEND_FREQUENCY, ADS_BLEND_DAMPING)
 
 local bobPhase = 0
 local lastStepIndex = 0
 local previousLookVector: Vector3? = nil
 local toggleWeaponConnection: RBXScriptConnection? = nil
+local inspectConnection: RBXScriptConnection? = nil
+local fireCancelConnection: RBXScriptConnection? = nil
 
 local function prepareRigParts(model: Model): ()
 	for _, descendant in ipairs(model:GetDescendants()) do
@@ -125,15 +132,18 @@ local function onRenderStep(deltaTime: number): ()
 	local load = math.clamp(loadSpring.Value, 0, 1)
 
 	local adsActive = equipped and not tabletRaised and InputController.isDown("Ads")
-	local poseCFrame: CFrame
+	if adsActive then
+		ViewmodelAnimator.cancelInspect()
+	end
+	ViewmodelAnimator.step(dt)
+
+	local basePose: CFrame
 	if tabletRaised then
-		poseCFrame = TABLET_LOW_POSE
+		basePose = TABLET_LOW_POSE
 	elseif not equipped then
-		poseCFrame = HOLSTERED_POSE
-	elseif adsActive then
-		poseCFrame = computeAdsPose(camera.CFrame)
+		basePose = HOLSTERED_POSE
 	else
-		poseCFrame = HIP_POSE
+		basePose = HIP_POSE
 	end
 
 	-- Mouse sway from camera look delta (ignores roll/lean changes).
@@ -163,6 +173,10 @@ local function onRenderStep(deltaTime: number): ()
 		lookDelta.X * SWAY_ROTATION_GAIN * swayGain,
 		0
 	)
+	if adsActive then
+		swayPositionTarget = Vector3.zero
+		swayRotationTarget = Vector3.zero
+	end
 	swayPositionSpring.Target = Vector3.new(
 		math.clamp(swayPositionTarget.X, -positionLimit, positionLimit),
 		math.clamp(swayPositionTarget.Y, -positionLimit, positionLimit),
@@ -211,9 +225,7 @@ local function onRenderStep(deltaTime: number): ()
 	end
 
 	local bobWeight = speedRatio * (1 + LOAD_BOB_AMPLITUDE_GAIN * load)
-	if adsActive then
-		bobWeight *= 0.15
-	elseif tabletRaised or not equipped then
+	if adsActive or tabletRaised or not equipped then
 		bobWeight = 0
 	end
 
@@ -228,25 +240,22 @@ local function onRenderStep(deltaTime: number): ()
 		math.sin(bobPhase * 0.5) * BOB_ROLL * 0.5 * bobWeight
 	)
 
-	-- Lean/crouch secondary motion.
+	-- Lean/crouch secondary motion (suppressed while aiming down sights).
 	local leanAlpha = FirstPersonController.getLeanAlpha()
 	local crouchAlpha = FirstPersonController.getCrouchAlpha()
-	local leanOffset = Vector3.new(0.035 * leanAlpha, -0.03 * crouchAlpha, 0)
-	local leanRotation = Vector3.new(0, 0, math.rad(-2.5) * leanAlpha)
+	local leanScale = if adsActive then 0 else 1
+	local leanOffset = Vector3.new(0.035 * leanAlpha, -0.03 * crouchAlpha, 0) * leanScale
+	local leanRotation = Vector3.new(0, 0, math.rad(-2.5) * leanAlpha * leanScale)
 
-	local posePosition, poseRotation = localCFrameToPositionAndEuler(poseCFrame)
-	local swayScale = if adsActive then 0.2 else 1
-	local poseLoad = if tabletRaised or not equipped
-		then 0
-		elseif adsActive then load * ADS_LOAD_SCALE
-		else load
+	local posePosition, poseRotation = localCFrameToPositionAndEuler(basePose)
+	local poseLoad = if tabletRaised or not equipped or adsActive then 0 else load
 	local targetPosition = posePosition
-		+ swayPositionSpring.Value * swayScale
+		+ swayPositionSpring.Value
 		+ bobOffset
 		+ leanOffset
 		+ LOAD_POSITION_OFFSET * poseLoad
 	local targetRotation = poseRotation
-		+ swayRotationSpring.Value * swayScale
+		+ swayRotationSpring.Value
 		+ bobRotation
 		+ leanRotation
 		+ LOAD_ROTATION_OFFSET * poseLoad
@@ -256,17 +265,42 @@ local function onRenderStep(deltaTime: number): ()
 	positionSpring:Step(dt)
 	rotationSpring:Step(dt)
 
-	local poseCFrame = CFrame.new(positionSpring.Value)
+	local hipPoseCFrame = CFrame.new(positionSpring.Value)
 		* CFrame.Angles(rotationSpring.Value.X, rotationSpring.Value.Y, rotationSpring.Value.Z)
+
+	adsBlendSpring.Target = if adsActive then 1 else 0
+	adsBlendSpring:Step(dt)
+	local adsAlpha = math.clamp(adsBlendSpring.Value, 0, 1)
+	local poseCFrame: CFrame
+	if adsActive and adsAlpha >= 0.999 then
+		poseCFrame = computeAdsPose(camera.CFrame)
+	elseif not adsActive and adsAlpha <= 0.001 then
+		poseCFrame = hipPoseCFrame
+	else
+		poseCFrame = hipPoseCFrame:Lerp(computeAdsPose(camera.CFrame), adsAlpha)
+	end
+
+	if equipped and not tabletRaised then
+		poseCFrame = poseCFrame * ViewmodelAnimator.getPoseOffsetCFrame()
+	end
+
 	local localCFrame = poseCFrame * WeaponFeedbackController.getViewmodelRecoilCFrame()
 	local finalRigCFrame = camera.CFrame * localCFrame
 	currentRig:PivotTo(finalRigCFrame)
 
+	local magazine = magazineRoot
+	if magazine ~= nil and magazine.Parent ~= nil then
+		magazine:PivotTo(
+			finalRigCFrame * magazineRestOffset * ViewmodelAnimator.getMagazineOffsetCFrame()
+		)
+	end
+
 	local slide = slideRoot
 	if slide ~= nil and slide.Parent ~= nil then
+		local slideOffset = WeaponFeedbackController.getSlideOffset() + ViewmodelAnimator.getSlideOffset()
 		local slideCFrame = finalRigCFrame
 			* slideRestOffset
-			* CFrame.new(0, 0, WeaponFeedbackController.getSlideOffset())
+			* CFrame.new(0, 0, slideOffset)
 		if slide:IsA("BasePart") then
 			slide.CFrame = slideCFrame
 		else
@@ -313,6 +347,14 @@ function ViewmodelController.start(): ()
 	local initialPivot = clone:GetPivot()
 	aimLocalCFrame = initialPivot:Inverse() * typedAttachment.WorldCFrame
 
+	local magazineInstance = clone:FindFirstChild("Magazine", true)
+	if magazineInstance ~= nil and magazineInstance:IsA("Model") then
+		magazineRoot = magazineInstance
+		magazineRestOffset = initialPivot:Inverse() * magazineInstance:GetPivot()
+	else
+		warn("[ViewmodelController] PlaceholderCarbine is missing Magazine.")
+	end
+
 	local slideInstance = clone:FindFirstChild("Slide", true)
 	local muzzleInstance = clone:FindFirstChild("Muzzle", true)
 	if
@@ -344,6 +386,7 @@ function ViewmodelController.start(): ()
 	rotationSpring:SnapTo(Vector3.new(hipRx, hipRy, hipRz))
 	swayPositionSpring:SnapTo(Vector3.zero)
 	swayRotationSpring:SnapTo(Vector3.zero)
+	adsBlendSpring:SnapTo(0)
 	fovSpring:SnapTo(BASE_FOV)
 	loadSpring:SnapTo(LootController.getLoadRatio())
 	previousLookVector = camera.CFrame.LookVector
@@ -357,11 +400,26 @@ function ViewmodelController.start(): ()
 	started = true
 
 	WeaponFeedbackController.reset()
+	ViewmodelAnimator.start()
 	toggleWeaponConnection = InputController.getAction("ToggleWeapon").Pressed:Connect(function()
 		if tabletRaised then
 			return
 		end
 		ViewmodelController.setEquipped(not equipped)
+	end)
+	inspectConnection = InputController.getAction("InspectWeapon").Pressed:Connect(function()
+		if not started or not equipped or tabletRaised then
+			return
+		end
+		if InputController.isDown("Ads") or ViewmodelAnimator.isReloading() or ViewmodelAnimator.isInspecting() then
+			return
+		end
+		ViewmodelAnimator.startInspect()
+	end)
+	fireCancelConnection = InputController.getAction("Fire").Pressed:Connect(function()
+		if ViewmodelAnimator.isInspecting() then
+			ViewmodelAnimator.cancelInspect()
+		end
 	end)
 
 	RunService:BindToRenderStep(
@@ -372,7 +430,13 @@ function ViewmodelController.start(): ()
 end
 
 function ViewmodelController.setTabletRaised(raised: boolean): ()
+	local wasRaised = tabletRaised
 	tabletRaised = raised
+	if raised then
+		ViewmodelAnimator.cancelInspect()
+	elseif wasRaised and equipped then
+		ViewmodelAnimator.triggerEquip()
+	end
 end
 
 function ViewmodelController.setEquipped(newEquipped: boolean): ()
@@ -380,6 +444,12 @@ function ViewmodelController.setEquipped(newEquipped: boolean): ()
 		return
 	end
 	equipped = newEquipped
+	if not equipped then
+		ViewmodelAnimator.cancelInspect()
+		ViewmodelAnimator.triggerHolster()
+	else
+		ViewmodelAnimator.triggerEquip()
+	end
 	for _, listener in ipairs(equippedListeners) do
 		local ok, err = pcall(listener, equipped)
 		if not ok then
@@ -407,6 +477,22 @@ function ViewmodelController.isAdsActive(): boolean
 	return equipped and not tabletRaised and InputController.isDown("Ads")
 end
 
+function ViewmodelController.notifyReloadStarted(remaining: number): ()
+	ViewmodelAnimator.notifyReloadStarted(remaining)
+end
+
+function ViewmodelController.notifyReloadFinished(): ()
+	ViewmodelAnimator.notifyReloadFinished()
+end
+
+function ViewmodelController.resetProceduralState(): ()
+	ViewmodelAnimator.reset()
+end
+
+function ViewmodelController.cancelInspect(): ()
+	ViewmodelAnimator.cancelInspect()
+end
+
 function ViewmodelController.stop(): ()
 	if not started then
 		return
@@ -419,17 +505,29 @@ function ViewmodelController.stop(): ()
 		toggleWeaponConnection:Disconnect()
 		toggleWeaponConnection = nil
 	end
+	if inspectConnection ~= nil then
+		inspectConnection:Disconnect()
+		inspectConnection = nil
+	end
+	if fireCancelConnection ~= nil then
+		fireCancelConnection:Disconnect()
+		fireCancelConnection = nil
+	end
 
 	local currentRig = rig
 	rig = nil
 	aimAttachment = nil
 	slideRoot = nil
 	slideRestOffset = CFrame.identity
+	magazineRoot = nil
+	magazineRestOffset = CFrame.identity
 	muzzleAttachment = nil
 	previousLookVector = nil
 	lastStepIndex = 0
 	table.clear(equippedListeners)
 	loadSpring:SnapTo(0)
+	adsBlendSpring:SnapTo(0)
+	ViewmodelAnimator.stop()
 	WeaponFeedbackController.unbindViewmodel()
 	if currentRig ~= nil then
 		currentRig:Destroy()

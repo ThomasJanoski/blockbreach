@@ -251,6 +251,7 @@ local function handleWeaponState(value: unknown): ()
 		nextShotId = 0
 		localNextFireAt = 0
 		lastReloadSentAt = -math.huge
+		ViewmodelController.resetProceduralState()
 	end
 
 	local wasReloading = serverState.isReloading
@@ -258,6 +259,9 @@ local function handleWeaponState(value: unknown): ()
 	stateReceivedAt = now
 	if incoming.isReloading and not wasReloading then
 		SoundHelper.play("WeaponReload", { volume = 0.65 })
+		ViewmodelController.notifyReloadStarted(incoming.reloadRemaining)
+	elseif not incoming.isReloading and wasReloading then
+		ViewmodelController.notifyReloadFinished()
 	end
 end
 
@@ -287,14 +291,17 @@ local function handleWeaponShot(value: unknown): ()
 	WeaponEffectsController.playTracer(from :: Vector3, data.hitPosition)
 
 	local rawNormal = data.hitNormal
+	local hitGuard = data.hitGuard == true
 	if typeof(rawNormal) == "Vector3" and isFiniteVector3(rawNormal) and rawNormal.Magnitude > 0.001 then
 		local hitNormal = rawNormal.Unit
-		local hitGuard = data.hitGuard == true
 		WeaponEffectsController.playImpact(data.hitPosition, hitNormal, hitGuard)
 		SoundHelper.playAt("WeaponImpact", data.hitPosition, {
 			volume = 0.55,
 			playbackSpeed = if hitGuard then 1.08 else 1,
 		})
+	end
+	if hitGuard then
+		WeaponFeedbackController.notifyGuardHit(data.neutralized == true)
 	end
 end
 
@@ -306,6 +313,7 @@ local function resetForCharacter(): ()
 	lastCharacter = nil
 	table.clear(pendingShotMuzzles)
 	WeaponEffectsController.reset()
+	ViewmodelController.resetProceduralState()
 end
 
 local function onHeartbeat(): ()
@@ -326,6 +334,11 @@ local function onHeartbeat(): ()
 		lastActiveSent = nil
 		table.clear(pendingShotMuzzles)
 		WeaponEffectsController.reset()
+		ViewmodelController.resetProceduralState()
+	end
+
+	if MissionController.isEnded() then
+		ViewmodelController.cancelInspect()
 	end
 
 	local shouldBeActive = shouldWeaponBeActive(player)

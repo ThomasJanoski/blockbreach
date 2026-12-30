@@ -23,6 +23,11 @@ local BLOOM_DECAY_RATE = 12
 local GAP_SMOOTH_RATE = 24
 local ALPHA_SMOOTH_RATE = 18
 
+local HITMARKER_DURATION = 0.12
+local HITMARKER_RADIUS = 8
+local HITMARKER_LENGTH = 7
+local HITMARKER_THICKNESS = 2
+
 type Tick = {
 	frame: Frame,
 	stroke: UIStroke,
@@ -36,10 +41,23 @@ local screenGui: ScreenGui? = nil
 local root: Frame? = nil
 local ticks: { Tick } = {}
 local shotUnsubscribe: (() -> ())? = nil
+local guardHitUnsubscribe: (() -> ())? = nil
 
 local currentGap = BASE_GAP
 local currentAlpha = 0
 local bloom = 0
+
+type HitStroke = {
+	frame: Frame,
+	stroke: UIStroke,
+}
+
+local hitmarkerRoot: Frame? = nil
+local hitmarkerScale: UIScale? = nil
+local hitStrokes: { HitStroke } = {}
+local hitStartedAt = 0
+local hitUntil = 0
+local hitColor = UiTheme.COLORS.TextPrimary
 
 local function createTick(parent: Frame, name: string, size: Vector2, anchor: Vector2, direction: Vector2): Tick
 	local frame = Instance.new("Frame")
@@ -65,6 +83,8 @@ local function createTick(parent: Frame, name: string, size: Vector2, anchor: Ve
 		offsetDirection = direction,
 	}
 end
+
+local buildHitmarker: (ScreenGui) -> ()
 
 local function buildUi(): ()
 	local player = Players.LocalPlayer
@@ -95,6 +115,78 @@ local function buildUi(): ()
 	table.insert(ticks, createTick(center, "TickBottom", Vector2.new(2, 8), Vector2.new(0.5, 0), Vector2.new(0, 1)))
 	table.insert(ticks, createTick(center, "TickLeft", Vector2.new(8, 2), Vector2.new(1, 0.5), Vector2.new(-1, 0)))
 	table.insert(ticks, createTick(center, "TickRight", Vector2.new(8, 2), Vector2.new(0, 0.5), Vector2.new(1, 0)))
+
+	buildHitmarker(gui)
+end
+
+function buildHitmarker(gui: ScreenGui): ()
+	local hitRoot = Instance.new("Frame")
+	hitRoot.Name = "HitmarkerRoot"
+	hitRoot.AnchorPoint = Vector2.new(0.5, 0.5)
+	hitRoot.Position = UDim2.fromScale(0.5, 0.5)
+	hitRoot.Size = UDim2.fromOffset(0, 0)
+	hitRoot.BackgroundTransparency = 1
+	hitRoot.BorderSizePixel = 0
+	hitRoot.Visible = false
+	hitRoot.ZIndex = 4
+	hitRoot.Parent = gui
+	hitmarkerRoot = hitRoot
+
+	local scale = Instance.new("UIScale")
+	scale.Scale = 1
+	scale.Parent = hitRoot
+	hitmarkerScale = scale
+
+	table.clear(hitStrokes)
+	local diagonal = 1 / math.sqrt(2)
+	local corners = {
+		{ x = -diagonal, y = -diagonal, rotation = -45 },
+		{ x = diagonal, y = -diagonal, rotation = 45 },
+		{ x = -diagonal, y = diagonal, rotation = 45 },
+		{ x = diagonal, y = diagonal, rotation = -45 },
+	}
+	for index, corner in ipairs(corners) do
+		local frame = Instance.new("Frame")
+		frame.Name = "HitStroke" .. tostring(index)
+		frame.AnchorPoint = Vector2.new(0.5, 0.5)
+		frame.Position = UDim2.fromOffset(corner.x * HITMARKER_RADIUS, corner.y * HITMARKER_RADIUS)
+		frame.Size = UDim2.fromOffset(HITMARKER_THICKNESS, HITMARKER_LENGTH)
+		frame.Rotation = corner.rotation
+		frame.BackgroundColor3 = UiTheme.COLORS.TextPrimary
+		frame.BackgroundTransparency = 1
+		frame.BorderSizePixel = 0
+		frame.ZIndex = 4
+		frame.Parent = hitRoot
+
+		local line = Instance.new("UIStroke")
+		line.Color = UiTheme.COLORS.Background
+		line.Thickness = 1
+		line.Transparency = 1
+		line.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		line.Parent = frame
+
+		table.insert(hitStrokes, { frame = frame, stroke = line })
+	end
+end
+
+local function triggerHitmarker(neutralized: boolean): ()
+	hitStartedAt = os.clock()
+	hitUntil = hitStartedAt + HITMARKER_DURATION
+	hitColor = if neutralized then UiTheme.COLORS.Danger else UiTheme.COLORS.TextPrimary
+	local root = hitmarkerRoot
+	if root == nil or root.Parent == nil then
+		return
+	end
+	local scale = hitmarkerScale
+	if scale ~= nil then
+		scale.Scale = 1.16
+	end
+	for _, item in ipairs(hitStrokes) do
+		item.frame.BackgroundColor3 = hitColor
+		item.frame.BackgroundTransparency = 0
+		item.stroke.Transparency = 0.4
+	end
+	root.Visible = true
 end
 
 local function onRenderStep(deltaTime: number): ()
@@ -160,6 +252,31 @@ local function onRenderStep(deltaTime: number): ()
 			tick.stroke.Transparency = 1 - currentAlpha * 0.65
 		end
 	end
+
+	if blocked then
+		hitUntil = 0
+	end
+	local hitRoot = hitmarkerRoot
+	if hitRoot ~= nil and hitRoot.Parent ~= nil then
+		local now = os.clock()
+		if now >= hitUntil then
+			hitRoot.Visible = false
+		else
+			local elapsed = now - hitStartedAt
+			local progress = math.clamp(elapsed / HITMARKER_DURATION, 0, 1)
+			local fade = if progress < 0.55 then 1 else 1 - (progress - 0.55) / 0.45
+			hitRoot.Visible = true
+			local scale = hitmarkerScale
+			if scale ~= nil then
+				scale.Scale = 1.16 - 0.16 * math.min(progress / 0.35, 1)
+			end
+			for _, item in ipairs(hitStrokes) do
+				item.frame.BackgroundColor3 = hitColor
+				item.frame.BackgroundTransparency = 1 - fade
+				item.stroke.Transparency = 1 - fade * 0.6
+			end
+		end
+	end
 end
 
 function CrosshairController.start(): ()
@@ -180,6 +297,7 @@ function CrosshairController.start(): ()
 	shotUnsubscribe = WeaponFeedbackController.onShotFired(function(_adsActive: boolean)
 		bloom = math.min(MAX_BLOOM, bloom + BLOOM_ON_SHOT)
 	end)
+	guardHitUnsubscribe = WeaponFeedbackController.onGuardHit(triggerHitmarker)
 
 	RunService:BindToRenderStep(RENDER_BIND_NAME, Enum.RenderPriority.Camera.Value + 4, onRenderStep)
 end
@@ -194,12 +312,20 @@ function CrosshairController.stop(): ()
 		shotUnsubscribe()
 		shotUnsubscribe = nil
 	end
+	if guardHitUnsubscribe ~= nil then
+		guardHitUnsubscribe()
+		guardHitUnsubscribe = nil
+	end
 	if screenGui ~= nil then
 		screenGui:Destroy()
 		screenGui = nil
 	end
 	root = nil
-	table.clear(ticks)
+	hitmarkerRoot = nil
+	hitmarkerScale = nil
+	table.clear(hitStrokes)
+	hitStartedAt = 0
+	hitUntil = 0
 	localPlayer = nil
 end
 
