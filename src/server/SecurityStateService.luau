@@ -217,6 +217,14 @@ function SecurityStateService.stop(): ()
 	table.clear(lastRequestAt)
 end
 
+function SecurityStateService.refresh(): ()
+	if not started then
+		return
+	end
+	dirty = true
+	lastPublishAt = -math.huge
+end
+
 function SecurityStateService.getSnapshot(): Types.SecuritySnapshot
 	return lastSnapshot
 end

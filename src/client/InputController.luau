@@ -35,14 +35,29 @@ local ACTION_DEFINITIONS: { ActionDefinition } = {
 		keyCodes = { Enum.KeyCode.MouseRightButton },
 	},
 	{
+		name = "Fire",
+		keyCodes = { Enum.KeyCode.MouseLeftButton },
+	},
+	{
+		name = "Reload",
+		keyCodes = { Enum.KeyCode.R },
+	},
+	{
 		name = "ToggleTablet",
 		keyCodes = { Enum.KeyCode.Tab, Enum.KeyCode.T },
 	},
 }
 
+local TAKEDOWN_ACTION: ActionDefinition = {
+	name = "Takedown",
+	keyCodes = { Enum.KeyCode.F },
+}
+
 local started = false
 local ownsContext = false
+local ownsTakedownContext = false
 local context: InputContext? = nil
+local takedownContext: InputContext? = nil
 local actions: { [string]: InputAction } = {}
 
 local function ensureInputsFolder(): Folder
@@ -69,6 +84,22 @@ local function ensureContext(): (InputContext, boolean)
 	newContext.Enabled = true
 	newContext.Priority = 2000
 	newContext.Sink = true
+	newContext.Parent = inputsFolder
+	return newContext, true
+end
+
+local function ensureTakedownContext(): (InputContext, boolean)
+	local inputsFolder = ensureInputsFolder()
+	local existing = inputsFolder:FindFirstChild("TakedownContext")
+	if existing ~= nil and existing:IsA("InputContext") then
+		return existing, false
+	end
+
+	local newContext = Instance.new("InputContext")
+	newContext.Name = "TakedownContext"
+	newContext.Enabled = true
+	newContext.Priority = 2000
+	newContext.Sink = false
 	newContext.Parent = inputsFolder
 	return newContext, true
 end
@@ -119,10 +150,19 @@ function InputController.start(): ()
 	targetContext.Priority = 2000
 	targetContext.Sink = true
 
+	local targetTakedownContext, takedownCreated = ensureTakedownContext()
+	takedownContext = targetTakedownContext
+	ownsTakedownContext = takedownCreated
+	targetTakedownContext.Enabled = true
+	targetTakedownContext.Priority = 2000
+	-- F must stay available to the breaker ProximityPrompt. Takedown listens passively.
+	targetTakedownContext.Sink = false
+
 	table.clear(actions)
 	for _, definition in ipairs(ACTION_DEFINITIONS) do
 		actions[definition.name] = ensureAction(targetContext, definition)
 	end
+	actions[TAKEDOWN_ACTION.name] = ensureAction(targetTakedownContext, TAKEDOWN_ACTION)
 
 	started = true
 end
@@ -154,8 +194,13 @@ function InputController.stop(): ()
 	if ownsContext and context ~= nil then
 		context:Destroy()
 	end
+	if ownsTakedownContext and takedownContext ~= nil then
+		takedownContext:Destroy()
+	end
 	context = nil
+	takedownContext = nil
 	ownsContext = false
+	ownsTakedownContext = false
 end
 
 return InputController

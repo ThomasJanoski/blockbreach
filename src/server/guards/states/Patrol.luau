@@ -49,6 +49,17 @@ function Patrol.update(agent: Types.GuardAgent, ctx: Types.GuardContext, _dt: nu
 		return "Suspicious", idleIntent(0)
 	end
 
+	local gunshot = GuardMath.newestGunshot(ctx.noises)
+	if gunshot ~= nil then
+		agent.lastHeardPosition = gunshot.position
+		agent.investigateTarget = gunshot.position
+		agent.lastSeenPosition = gunshot.position
+		agent.lastSeenAt = ctx.now
+		agent.scanStartedAt = nil
+		agent.alertSearchUntil = 0
+		return "Alerted", idleIntent(0)
+	end
+
 	local noise = newestNoise(ctx.noises)
 	if noise ~= nil then
 		agent.lastHeardPosition = noise.position

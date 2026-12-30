@@ -66,9 +66,25 @@ local function resolveNoiseLevel(declaredPosture: Types.MovementPosture, measure
 	return StealthConfig.POSTURES.WALK
 end
 
-local function emitNoise(player: Player, level: Types.MovementPosture, position: Vector3, now: number): ()
+local function dispatchNoise(noiseEvent: Types.NoiseEvent): ()
+	for _, listener in ipairs(listeners) do
+		local ok, err = pcall(listener.callback, noiseEvent)
+		if not ok then
+			warn("[NoiseService] Noise listener failed: " .. tostring(err))
+		end
+	end
+end
+
+local function emitNoise(
+	player: Player,
+	level: Types.MovementPosture,
+	position: Vector3,
+	now: number,
+	kind: Types.NoiseKind
+): ()
 	local levelConfig = StealthConfig.NOISE.LEVELS[level]
 	local noiseEvent: Types.NoiseEvent = {
+		kind = kind,
 		source = player,
 		level = level,
 		position = position,
@@ -91,12 +107,36 @@ local function emitNoise(player: Player, level: Types.MovementPosture, position:
 		)
 	end
 
-	for _, listener in ipairs(listeners) do
-		local ok, err = pcall(listener.callback, noiseEvent)
-		if not ok then
-			warn("[NoiseService] Noise listener failed: " .. tostring(err))
-		end
+	dispatchNoise(noiseEvent)
+end
+
+function NoiseService.emitGunshot(player: Player, position: Vector3): ()
+	local gunshotConfig = StealthConfig.NOISE.GUNSHOT
+	local now = os.clock()
+	local noiseEvent: Types.NoiseEvent = {
+		kind = "Gunshot",
+		source = player,
+		level = "Gunshot",
+		position = position,
+		radius = gunshotConfig.radius,
+		loudness = gunshotConfig.loudness,
+		emittedAt = now,
+	}
+
+	if StealthConfig.DEBUG_NOISE then
+		print(
+			string.format(
+				"[NoiseService] %s emitted Gunshot noise at (%.1f, %.1f, %.1f) radius=%d",
+				player.Name,
+				position.X,
+				position.Y,
+				position.Z,
+				gunshotConfig.radius
+			)
+		)
 	end
+
+	dispatchNoise(noiseEvent)
 end
 
 local function step(deltaTime: number): ()
@@ -156,7 +196,7 @@ local function step(deltaTime: number): ()
 			record.accumulatedDistance = 0
 			if stepDistance <= noiseConfig.LOUD_TELEPORT_MAX_DISTANCE then
 				record.lastEmitAt = now
-				emitNoise(player, StealthConfig.POSTURES.SPRINT, root.Position, now)
+				emitNoise(player, StealthConfig.POSTURES.SPRINT, root.Position, now, "Movement")
 			end
 			continue
 		end
@@ -173,7 +213,7 @@ local function step(deltaTime: number): ()
 		then
 			record.accumulatedDistance = 0
 			record.lastEmitAt = now
-			emitNoise(player, effectiveLevel, root.Position, now)
+			emitNoise(player, effectiveLevel, root.Position, now, "Movement")
 		end
 	end
 end
@@ -188,6 +228,10 @@ function NoiseService.onNoise(callback: (Types.NoiseEvent) -> ()): () -> ()
 			table.remove(listeners, index)
 		end
 	end
+end
+
+function NoiseService.resetForRound(): ()
+	table.clear(records)
 end
 
 function NoiseService.start(): ()

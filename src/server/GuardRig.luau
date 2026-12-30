@@ -179,9 +179,10 @@ function GuardRig.update(rig: GuardRig, deltaTime: number, intent: Types.GuardIn
 	)
 
 	local isWalking = intent.moveTarget ~= nil and intent.walkSpeed > 0.01
+	local keepFacingTarget = intent.strafeDirection ~= nil and intent.walkSpeed > 0.01
 	local align = rig.facingConstraint
 
-	if isWalking then
+	if isWalking and not keepFacingTarget then
 		if not rig.humanoid.AutoRotate then
 			rig.humanoid.AutoRotate = true
 		end

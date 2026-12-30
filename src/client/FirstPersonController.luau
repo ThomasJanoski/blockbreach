@@ -11,6 +11,7 @@ local StealthConfig = require(Shared.StealthConfig)
 
 local InputController = require(script.Parent.InputController)
 local PostureController = require(script.Parent.PostureController)
+local WeaponFeedbackController = require(script.Parent.WeaponFeedbackController)
 
 local CROUCH_DEPTH = math.abs(StealthConfig.POSTURE.CROUCH_CAMERA_OFFSET_Y)
 local LEAN_ROLL_RADIANS = math.rad(7)
@@ -53,9 +54,11 @@ local function onRenderStep(deltaTime: number): ()
 		local crouchOffset = -CROUCH_DEPTH * crouchAlpha
 		local sideOffset = LEAN_SIDE_OFFSET * leanAlpha
 		local rollAngle = -LEAN_ROLL_RADIANS * leanAlpha
+		local recoil = WeaponFeedbackController.getCameraOffset()
 		camera.CFrame = camera.CFrame
 			* CFrame.new(sideOffset, crouchOffset, 0)
 			* CFrame.Angles(0, 0, rollAngle)
+			* CFrame.Angles(recoil.X, recoil.Y, 0)
 	end
 end
 
@@ -90,6 +93,10 @@ function FirstPersonController.start(): ()
 	started = true
 
 	player.CameraMode = Enum.CameraMode.LockFirstPerson
+	local camera = Workspace.CurrentCamera
+	if camera ~= nil then
+		camera.CameraType = Enum.CameraType.Custom
+	end
 	disablePlayerList()
 
 	local character = player.Character

@@ -1,5 +1,9 @@
 --!strict
 
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Types = require(Shared.Types)
+
 local GuardMath = {}
 
 function GuardMath.flatDistance(a: Vector3, b: Vector3): number
@@ -18,6 +22,18 @@ end
 function GuardMath.rotateYaw(vector: Vector3, yaw: number): Vector3
 	local rotated = CFrame.Angles(0, yaw, 0) * vector
 	return Vector3.new(rotated.X, 0, rotated.Z)
+end
+
+function GuardMath.newestGunshot(noises: { Types.NoiseEvent }): Types.NoiseEvent?
+	local newest: Types.NoiseEvent? = nil
+	for _, noise in ipairs(noises) do
+		if noise.kind == "Gunshot" then
+			if newest == nil or noise.emittedAt >= newest.emittedAt then
+				newest = noise
+			end
+		end
+	end
+	return newest
 end
 
 function GuardMath.scanTarget(position: Vector3, baseForward: Vector3, elapsed: number, scanAngleDegrees: number, scanPeriod: number): Vector3

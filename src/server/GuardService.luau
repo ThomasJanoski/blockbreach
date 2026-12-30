@@ -12,6 +12,7 @@ local Types = require(Shared.Types)
 local UiTheme = require(Shared.UiTheme)
 
 local GuardBrain = require(script.Parent.guards.GuardBrain)
+local GuardCombat = require(script.Parent.guards.GuardCombat)
 local GuardDetection = require(script.Parent.GuardDetection)
 local GuardMovement = require(script.Parent.GuardMovement)
 local GuardRig = require(script.Parent.GuardRig)
@@ -20,6 +21,15 @@ local SuspicionService = require(script.Parent.SuspicionService)
 
 type AlertedListener = {
 	callback: (string, Vector3) -> (),
+}
+
+export type GuardPublicState = {
+	model: Model,
+	guardId: string,
+	root: BasePart,
+	state: Types.GuardState,
+	health: number,
+	isNeutralized: boolean,
 }
 
 type GuardRuntime = {
@@ -40,6 +50,12 @@ type GuardRuntime = {
 	lastMoveTarget: Vector3?,
 	stateLabel: TextLabel?,
 	stateStroke: UIStroke?,
+	spawnCFrame: CFrame,
+	health: number,
+	maxHealth: number,
+	isNeutralized: boolean,
+	visiblePlayer: Player?,
+	isStrafing: boolean,
 }
 
 local GuardService = {}
@@ -99,6 +115,7 @@ local function loadWaypoints(guardId: string): { Vector3 }
 	local order = 0
 	for _, child in ipairs(groupFolder:GetChildren()) do
 		if child:IsA("BasePart") then
+			child.CanQuery = false
 			order += 1
 			local indexAttribute = child:GetAttribute(StealthConfig.ATTRIBUTES.WAYPOINT_INDEX)
 			local index = if typeof(indexAttribute) == "number" then indexAttribute else order
@@ -132,6 +149,8 @@ local function resolveStateVisual(state: Types.GuardState): (string, Color3)
 		return labels.Alerted, UiTheme.COLORS.Danger
 	elseif state == "Combat" then
 		return labels.Combat, UiTheme.COLORS.Danger
+	elseif state == "Neutralized" then
+		return labels.Neutralized, UiTheme.COLORS.TextSecondary
 	end
 	return labels.Patrol, UiTheme.COLORS.TextSecondary
 end
@@ -230,6 +249,7 @@ local function unregisterGuard(instance: Instance): ()
 		activeGuardIds[runtime.guardId] = nil
 	end
 
+	GuardCombat.cancel(runtime.model)
 	SuspicionService.clearSource(runtime.sourceId)
 
 	for _, connection in ipairs(runtime.connections) do
@@ -293,6 +313,10 @@ local function registerGuard(instance: Instance): ()
 		)
 	end
 
+	local maxHealth = math.max(1, humanoid.MaxHealth)
+	humanoid.BreakJointsOnDeath = false
+	humanoid.Health = maxHealth
+
 	local stateLabel, stateStroke = setupStateVisual(rig.head or root)
 	local runtime: GuardRuntime = {
 		model = model,
@@ -312,12 +336,21 @@ local function registerGuard(instance: Instance): ()
 		lastMoveTarget = nil,
 		stateLabel = stateLabel,
 		stateStroke = stateStroke,
+		spawnCFrame = model:GetPivot(),
+		health = maxHealth,
+		maxHealth = maxHealth,
+		isNeutralized = false,
+		visiblePlayer = nil,
+		isStrafing = false,
 	}
 
 	guards[model] = runtime
 	activeGuardIds[guardId] = model
 
 	model:SetAttribute(StealthConfig.ATTRIBUTES.GUARD_STATE, "Patrol")
+	model:SetAttribute(StealthConfig.ATTRIBUTES.GUARD_HEALTH, maxHealth)
+	model:SetAttribute(StealthConfig.ATTRIBUTES.GUARD_MAX_HEALTH, maxHealth)
+	model:SetAttribute(StealthConfig.ATTRIBUTES.IS_NEUTRALIZED, false)
 	applyStateVisual(runtime, "Patrol")
 
 	table.insert(
@@ -341,7 +374,7 @@ end
 
 local function handleNoise(noiseEvent: Types.NoiseEvent): ()
 	for _, runtime in pairs(guards) do
-		if runtime.root.Parent ~= nil and runtime.humanoid.Health > 0 then
+		if runtime.root.Parent ~= nil and not runtime.isNeutralized and runtime.health > 0 then
 			local distance = (runtime.root.Position - noiseEvent.position).Magnitude
 			if distance <= noiseEvent.radius then
 				table.insert(runtime.heardNoises, noiseEvent)
@@ -408,7 +441,8 @@ local VISION_SETTINGS: Types.GuardVisionSettings = {
 }
 
 local function updateGuardDetection(runtime: GuardRuntime, now: number, detectionDelta: number, players: { Player }): ()
-	if runtime.root.Parent == nil or runtime.humanoid.Health <= 0 then
+	if runtime.root.Parent == nil or runtime.isNeutralized or runtime.health <= 0 then
+		runtime.visiblePlayer = nil
 		return
 	end
 
@@ -432,6 +466,7 @@ local function updateGuardDetection(runtime: GuardRuntime, now: number, detectio
 
 	local report = SuspicionService.reportSourceVisibility(runtime.sourceId, weights, now, detectionDelta)
 	local targetPlayer, targetInfo = pickVisibleTarget(visible)
+	runtime.visiblePlayer = if targetPlayer ~= nil and targetInfo ~= nil then targetPlayer else nil
 	local suspicionValue = 0
 	if targetPlayer ~= nil and report[targetPlayer] ~= nil then
 		suspicionValue = report[targetPlayer].value
@@ -489,13 +524,33 @@ local function updateGuardDetection(runtime: GuardRuntime, now: number, detectio
 end
 
 local function applyGuardIntent(runtime: GuardRuntime, deltaTime: number): ()
-	if runtime.root.Parent == nil or runtime.humanoid.Health <= 0 then
+	if runtime.root.Parent == nil or runtime.isNeutralized or runtime.health <= 0 then
 		return
 	end
 
 	local intent = runtime.lastIntent
 	if math.abs(runtime.humanoid.WalkSpeed - intent.walkSpeed) > 0.05 then
 		runtime.humanoid.WalkSpeed = intent.walkSpeed
+	end
+
+	local strafe = intent.strafeDirection
+	if strafe ~= nil and strafe.Magnitude > 0.001 and intent.walkSpeed > 0.01 then
+		if not runtime.isStrafing or runtime.lastMoveTarget ~= nil then
+			GuardMovement.setDestination(runtime.movement, nil)
+			runtime.lastMoveTarget = nil
+		end
+		runtime.isStrafing = true
+		runtime.humanoid:Move(strafe.Unit, false)
+		GuardMovement.update(runtime.movement, deltaTime)
+		GuardRig.update(runtime.rig, deltaTime, intent)
+		return
+	end
+
+	if runtime.isStrafing then
+		runtime.isStrafing = false
+		GuardMovement.setDestination(runtime.movement, nil)
+		runtime.lastMoveTarget = nil
+		runtime.humanoid:Move(Vector3.zero, false)
 	end
 
 	local moveTarget = intent.moveTarget
@@ -537,9 +592,181 @@ local function step(deltaTime: number): ()
 		applyGuardIntent(runtime, dt)
 	end
 
+	local now = os.clock()
+	for _, runtime in pairs(guards) do
+		if runtime.root.Parent ~= nil and not runtime.isNeutralized then
+			GuardCombat.step({
+				guardModel = runtime.model,
+				guardId = runtime.guardId,
+				root = runtime.root,
+				head = runtime.head or runtime.root,
+				humanoid = runtime.humanoid,
+				state = runtime.lastState,
+				visibleTarget = runtime.visiblePlayer,
+				now = now,
+				dt = dt,
+			})
+		end
+	end
+
 	if shouldDetect then
 		SuspicionService.flush()
 	end
+end
+
+local function neutralizeGuard(runtime: GuardRuntime, reason: string): boolean
+	if runtime.isNeutralized then
+		return false
+	end
+
+	runtime.isNeutralized = true
+	runtime.health = 0
+	runtime.visiblePlayer = nil
+	runtime.heardNoises = {}
+	runtime.lastIntent = idleIntent()
+
+	GuardCombat.cancel(runtime.model)
+	GuardMovement.destroy(runtime.movement)
+	GuardRig.destroy(runtime.rig)
+	runtime.isStrafing = false
+	runtime.lastMoveTarget = nil
+
+	local humanoid = runtime.humanoid
+	humanoid.WalkSpeed = 0
+	humanoid.AutoRotate = false
+	if humanoid.Health <= 0 then
+		humanoid.Health = 1
+	end
+	humanoid.PlatformStand = true
+
+	runtime.lastState = "Neutralized"
+	runtime.model:SetAttribute(StealthConfig.ATTRIBUTES.GUARD_STATE, "Neutralized")
+	runtime.model:SetAttribute(StealthConfig.ATTRIBUTES.GUARD_HEALTH, 0)
+	runtime.model:SetAttribute(StealthConfig.ATTRIBUTES.IS_NEUTRALIZED, true)
+	applyStateVisual(runtime, "Neutralized")
+
+	SuspicionService.clearSource(runtime.sourceId)
+	SuspicionService.flush()
+
+	if StealthConfig.DEBUG_GUARD then
+		print(string.format("[GuardService] %s neutralized (%s).", runtime.guardId, reason))
+	end
+
+	return true
+end
+
+local function resetGuard(runtime: GuardRuntime): ()
+	GuardCombat.cancel(runtime.model)
+	GuardMovement.destroy(runtime.movement)
+	GuardRig.destroy(runtime.rig)
+
+	local model = runtime.model
+	local humanoid = runtime.humanoid
+	local root = runtime.root
+
+	model:PivotTo(runtime.spawnCFrame)
+	root.Anchored = false
+	root.AssemblyLinearVelocity = Vector3.zero
+	root.AssemblyAngularVelocity = Vector3.zero
+
+	humanoid.PlatformStand = false
+	humanoid.AutoRotate = true
+	humanoid.WalkSpeed = 0
+	humanoid.Health = math.max(1, runtime.maxHealth)
+
+	local rig = GuardRig.new(model)
+	if rig ~= nil then
+		runtime.rig = rig
+		runtime.head = rig.head
+	else
+		warn(string.format("[GuardService] Failed to rebuild GuardRig for %s.", model:GetFullName()))
+	end
+
+	runtime.movement = GuardMovement.new(humanoid, root)
+	runtime.brain = GuardBrain.new()
+	runtime.heardNoises = {}
+	runtime.lastState = "Patrol"
+	runtime.lastIntent = idleIntent()
+	runtime.lastMoveTarget = nil
+	runtime.isStrafing = false
+	runtime.visiblePlayer = nil
+	runtime.health = runtime.maxHealth
+	runtime.isNeutralized = false
+
+	model:SetAttribute(StealthConfig.ATTRIBUTES.GUARD_STATE, "Patrol")
+	model:SetAttribute(StealthConfig.ATTRIBUTES.GUARD_HEALTH, runtime.maxHealth)
+	model:SetAttribute(StealthConfig.ATTRIBUTES.GUARD_MAX_HEALTH, runtime.maxHealth)
+	model:SetAttribute(StealthConfig.ATTRIBUTES.IS_NEUTRALIZED, false)
+	applyStateVisual(runtime, "Patrol")
+
+	SuspicionService.clearSource(runtime.sourceId)
+	humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+end
+
+function GuardService.getGuardState(guardId: string): GuardPublicState?
+	local model = activeGuardIds[guardId]
+	if model == nil then
+		return nil
+	end
+	local runtime = guards[model]
+	if runtime == nil then
+		return nil
+	end
+	return {
+		model = runtime.model,
+		guardId = runtime.guardId,
+		root = runtime.root,
+		state = runtime.lastState,
+		health = runtime.health,
+		isNeutralized = runtime.isNeutralized,
+	}
+end
+
+function GuardService.applyShotDamage(guardId: string, amount: number, _sourcePlayer: Player?): (boolean, boolean)
+	local model = activeGuardIds[guardId]
+	if model == nil then
+		return false, false
+	end
+	local runtime = guards[model]
+	if runtime == nil or runtime.isNeutralized or runtime.health <= 0 then
+		return false, false
+	end
+	if typeof(amount) ~= "number" or amount ~= amount or amount <= 0 or amount == math.huge then
+		return false, false
+	end
+
+	runtime.health = math.max(0, runtime.health - amount)
+	runtime.model:SetAttribute(StealthConfig.ATTRIBUTES.GUARD_HEALTH, runtime.health)
+
+	if runtime.health <= 0 then
+		runtime.humanoid.Health = 1
+		local neutralized = neutralizeGuard(runtime, "Shot")
+		return true, neutralized
+	end
+
+	runtime.humanoid.Health = runtime.health
+	return true, false
+end
+
+function GuardService.neutralizeGuardById(guardId: string, sourcePlayer: Player?): boolean
+	local model = activeGuardIds[guardId]
+	if model == nil then
+		return false
+	end
+	local runtime = guards[model]
+	if runtime == nil or runtime.isNeutralized or runtime.health <= 0 then
+		return false
+	end
+	local reason = if sourcePlayer ~= nil then "Takedown" else "Script"
+	return neutralizeGuard(runtime, reason)
+end
+
+function GuardService.resetAll(): ()
+	GuardCombat.resetForRound()
+	for _, runtime in pairs(guards) do
+		resetGuard(runtime)
+	end
+	SuspicionService.flush()
 end
 
 function GuardService.onGuardAlerted(callback: (string, Vector3) -> ()): () -> ()

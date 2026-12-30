@@ -48,6 +48,18 @@ function Alerted.update(agent: Types.GuardAgent, ctx: Types.GuardContext, _dt: n
 		end
 	end
 
+	if not visible then
+		local gunshot = GuardMath.newestGunshot(ctx.noises)
+		if gunshot ~= nil then
+			agent.lastHeardPosition = gunshot.position
+			agent.investigateTarget = gunshot.position
+			agent.lastSeenPosition = gunshot.position
+			agent.lastSeenAt = ctx.now
+			agent.scanStartedAt = nil
+			agent.alertSearchUntil = 0
+		end
+	end
+
 	local target = agent.lastSeenPosition or agent.investigateTarget or ctx.guardPosition
 
 	if visible then

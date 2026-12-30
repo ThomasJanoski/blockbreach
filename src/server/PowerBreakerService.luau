@@ -18,6 +18,9 @@ type BreakerRuntime = {
 	used: boolean,
 	lastTriggerAt: number,
 	connections: { RBXScriptConnection },
+	originalIndicatorMaterial: Enum.Material?,
+	originalIndicatorColor: Color3?,
+	originalIndicatorTransparency: number?,
 }
 
 local PowerBreakerService = {}
@@ -43,6 +46,21 @@ local function applyDisabledVisual(runtime: BreakerRuntime): ()
 		indicator.Material = visual.material
 		indicator.Color = visual.color
 		indicator.Transparency = visual.transparency
+	end
+end
+
+local function applyOriginalVisual(runtime: BreakerRuntime): ()
+	local indicator = runtime.instance:FindFirstChild("PowerIndicator", true)
+	if indicator ~= nil and indicator:IsA("BasePart") then
+		if runtime.originalIndicatorMaterial ~= nil then
+			indicator.Material = runtime.originalIndicatorMaterial
+		end
+		if runtime.originalIndicatorColor ~= nil then
+			indicator.Color = runtime.originalIndicatorColor
+		end
+		if runtime.originalIndicatorTransparency ~= nil then
+			indicator.Transparency = runtime.originalIndicatorTransparency
+		end
 	end
 end
 
@@ -183,6 +201,16 @@ local function registerBreaker(instance: Instance): ()
 	local usedAttribute = instance:GetAttribute(SecurityConfig.ATTRIBUTES.IS_DISABLED)
 	local used = usedAttribute == true
 
+	local indicatorInstance = instance:FindFirstChild("PowerIndicator", true)
+	local originalMaterial: Enum.Material? = nil
+	local originalColor: Color3? = nil
+	local originalTransparency: number? = nil
+	if indicatorInstance ~= nil and indicatorInstance:IsA("BasePart") then
+		originalMaterial = indicatorInstance.Material
+		originalColor = indicatorInstance.Color
+		originalTransparency = indicatorInstance.Transparency
+	end
+
 	local runtime: BreakerRuntime = {
 		instance = instance,
 		prompt = prompt,
@@ -191,6 +219,9 @@ local function registerBreaker(instance: Instance): ()
 		used = used,
 		lastTriggerAt = -math.huge,
 		connections = {},
+		originalIndicatorMaterial = originalMaterial,
+		originalIndicatorColor = originalColor,
+		originalIndicatorTransparency = originalTransparency,
 	}
 
 	breakers[instance] = runtime
@@ -217,6 +248,17 @@ end
 
 function PowerBreakerService.isBreakerDisabled(breakerId: string): boolean
 	return disabledBreakerIds[breakerId] == true
+end
+
+function PowerBreakerService.resetForRound(): ()
+	for _, runtime in pairs(breakers) do
+		runtime.used = false
+		runtime.lastTriggerAt = -math.huge
+		runtime.prompt.Enabled = true
+		runtime.instance:SetAttribute(SecurityConfig.ATTRIBUTES.IS_DISABLED, false)
+		applyOriginalVisual(runtime)
+	end
+	table.clear(disabledBreakerIds)
 end
 
 function PowerBreakerService.getSnapshots(): { Types.PowerBreakerSnapshot }

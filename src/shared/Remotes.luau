@@ -10,6 +10,15 @@ local SUSPICION_UPDATED_NAME = "SuspicionUpdated"
 local SECURITY_STATE_UPDATED_NAME = "SecurityStateUpdated"
 local REQUEST_SECURITY_STATE_NAME = "RequestSecurityState"
 local POSTURE_CHANGED_NAME = "PostureChanged"
+local SET_WEAPON_ACTIVE_NAME = "SetWeaponActive"
+local FIRE_WEAPON_NAME = "FireWeapon"
+local RELOAD_WEAPON_NAME = "ReloadWeapon"
+local WEAPON_STATE_UPDATED_NAME = "WeaponStateUpdated"
+local WEAPON_SHOT_NAME = "WeaponShot"
+local REQUEST_TAKEDOWN_NAME = "RequestTakedown"
+local GUARD_COMBAT_FX_NAME = "GuardCombatFx"
+local MISSION_STATE_CHANGED_NAME = "MissionStateChanged"
+local REQUEST_RESTART_NAME = "RequestRestart"
 
 local Remotes = {}
 
@@ -59,6 +68,15 @@ local suspicionUpdated: RemoteEvent
 local securityStateUpdated: RemoteEvent
 local requestSecurityState: RemoteEvent
 local postureChanged: RemoteEvent
+local setWeaponActive: RemoteEvent
+local fireWeapon: RemoteEvent
+local reloadWeapon: RemoteEvent
+local weaponStateUpdated: RemoteEvent
+local weaponShot: RemoteEvent
+local requestTakedown: RemoteEvent
+local guardCombatFx: RemoteEvent
+local missionStateChanged: RemoteEvent
+local requestRestart: RemoteEvent
 
 if RunService:IsServer() then
 	local folder = getOrCreateFolder()
@@ -66,12 +84,30 @@ if RunService:IsServer() then
 	securityStateUpdated = getOrCreateEvent(folder, SECURITY_STATE_UPDATED_NAME)
 	requestSecurityState = getOrCreateEvent(folder, REQUEST_SECURITY_STATE_NAME)
 	postureChanged = getOrCreateEvent(folder, POSTURE_CHANGED_NAME)
+	setWeaponActive = getOrCreateEvent(folder, SET_WEAPON_ACTIVE_NAME)
+	fireWeapon = getOrCreateEvent(folder, FIRE_WEAPON_NAME)
+	reloadWeapon = getOrCreateEvent(folder, RELOAD_WEAPON_NAME)
+	weaponStateUpdated = getOrCreateEvent(folder, WEAPON_STATE_UPDATED_NAME)
+	weaponShot = getOrCreateEvent(folder, WEAPON_SHOT_NAME)
+	requestTakedown = getOrCreateEvent(folder, REQUEST_TAKEDOWN_NAME)
+	guardCombatFx = getOrCreateEvent(folder, GUARD_COMBAT_FX_NAME)
+	missionStateChanged = getOrCreateEvent(folder, MISSION_STATE_CHANGED_NAME)
+	requestRestart = getOrCreateEvent(folder, REQUEST_RESTART_NAME)
 else
 	local folder = waitForFolder()
 	suspicionUpdated = waitForEvent(folder, SUSPICION_UPDATED_NAME)
 	securityStateUpdated = waitForEvent(folder, SECURITY_STATE_UPDATED_NAME)
 	requestSecurityState = waitForEvent(folder, REQUEST_SECURITY_STATE_NAME)
 	postureChanged = waitForEvent(folder, POSTURE_CHANGED_NAME)
+	setWeaponActive = waitForEvent(folder, SET_WEAPON_ACTIVE_NAME)
+	fireWeapon = waitForEvent(folder, FIRE_WEAPON_NAME)
+	reloadWeapon = waitForEvent(folder, RELOAD_WEAPON_NAME)
+	weaponStateUpdated = waitForEvent(folder, WEAPON_STATE_UPDATED_NAME)
+	weaponShot = waitForEvent(folder, WEAPON_SHOT_NAME)
+	requestTakedown = waitForEvent(folder, REQUEST_TAKEDOWN_NAME)
+	guardCombatFx = waitForEvent(folder, GUARD_COMBAT_FX_NAME)
+	missionStateChanged = waitForEvent(folder, MISSION_STATE_CHANGED_NAME)
+	requestRestart = waitForEvent(folder, REQUEST_RESTART_NAME)
 end
 
 function Remotes.getSuspicionUpdated(): RemoteEvent
@@ -104,6 +140,79 @@ end
 
 function Remotes.sendPostureChanged(posture: Types.MovementPosture): ()
 	postureChanged:FireServer(posture)
+end
+
+function Remotes.getSetWeaponActive(): RemoteEvent
+	return setWeaponActive
+end
+
+function Remotes.sendSetWeaponActive(active: boolean): ()
+	setWeaponActive:FireServer(active)
+end
+
+function Remotes.getFireWeapon(): RemoteEvent
+	return fireWeapon
+end
+
+function Remotes.sendFireWeapon(aimOrigin: Vector3, aimDirection: Vector3, shotId: number): ()
+	fireWeapon:FireServer(aimOrigin, aimDirection, shotId)
+end
+
+function Remotes.getReloadWeapon(): RemoteEvent
+	return reloadWeapon
+end
+
+function Remotes.sendReloadWeapon(): ()
+	reloadWeapon:FireServer()
+end
+
+function Remotes.getWeaponStateUpdated(): RemoteEvent
+	return weaponStateUpdated
+end
+
+function Remotes.publishWeaponState(player: Player, state: Types.WeaponState): ()
+	weaponStateUpdated:FireClient(player, state)
+end
+
+function Remotes.getWeaponShot(): RemoteEvent
+	return weaponShot
+end
+
+function Remotes.publishWeaponShot(event: Types.WeaponShotEvent): ()
+	weaponShot:FireAllClients(event)
+end
+
+function Remotes.getRequestTakedown(): RemoteEvent
+	return requestTakedown
+end
+
+function Remotes.sendRequestTakedown(guardId: string): ()
+	requestTakedown:FireServer(guardId)
+end
+
+function Remotes.getGuardCombatFx(): RemoteEvent
+	return guardCombatFx
+end
+
+function Remotes.publishGuardCombatFx(event: Types.GuardCombatFxEvent): ()
+	guardCombatFx:FireAllClients(event)
+end
+
+function Remotes.getMissionStateChanged(): RemoteEvent
+	return missionStateChanged
+end
+
+function Remotes.publishMissionState(player: Player, state: Types.MissionState): ()
+	local event: Types.MissionStateEvent = { state = state }
+	missionStateChanged:FireClient(player, event)
+end
+
+function Remotes.getRequestRestart(): RemoteEvent
+	return requestRestart
+end
+
+function Remotes.sendRequestRestart(): ()
+	requestRestart:FireServer()
 end
 
 return Remotes

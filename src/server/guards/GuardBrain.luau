@@ -40,6 +40,8 @@ function GuardBrain.new(): Types.GuardAgent
 		lastSeenAt = -math.huge,
 		alertSearchUntil = 0,
 		stateEnteredAt = 0,
+		combatStrafeDirection = 1,
+		combatStrafeSwitchAt = 0,
 	}
 end
 

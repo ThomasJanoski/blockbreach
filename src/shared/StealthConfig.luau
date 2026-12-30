@@ -9,6 +9,9 @@ local StealthConfig = {
 	ATTRIBUTES = {
 		GUARD_ID = "GuardId",
 		GUARD_STATE = "GuardState",
+		GUARD_HEALTH = "GuardHealth",
+		GUARD_MAX_HEALTH = "GuardMaxHealth",
+		IS_NEUTRALIZED = "IsNeutralized",
 		WAYPOINT_INDEX = "WaypointIndex",
 		MOVEMENT_POSTURE = "MovementPosture",
 	},
@@ -24,6 +27,7 @@ local StealthConfig = {
 		SUSPICIOUS = "Suspicious",
 		ALERTED = "Alerted",
 		COMBAT = "Combat",
+		NEUTRALIZED = "Neutralized",
 	},
 
 	POSTURE = {
@@ -46,6 +50,10 @@ local StealthConfig = {
 		MIN_EMIT_INTERVAL = 0.25,
 		TELEPORT_DISTANCE = 12.0,
 		LOUD_TELEPORT_MAX_DISTANCE = 50.0,
+		GUNSHOT = {
+			radius = 55,
+			loudness = 1.5,
+		},
 		LEVELS = {
 			Crouch = {
 				radius = 5,
@@ -94,7 +102,7 @@ local StealthConfig = {
 		SCAN_ANGLE = 55,
 		SCAN_PERIOD = 4.0,
 		LOOK_TARGET_HEIGHT = 2.5,
-		COMBAT_ENABLED = false,
+		COMBAT_ENABLED = true,
 		COMBAT_ENGAGE_DISTANCE = 18,
 
 		HEAD_LOOK_YAW_LIMIT = 60,
@@ -119,6 +127,7 @@ local StealthConfig = {
 			Suspicious = "? SUSPICIOUS",
 			Alerted = "! ALERTED",
 			Combat = "! COMBAT",
+			Neutralized = "NEUTRALIZED",
 		},
 	},
 

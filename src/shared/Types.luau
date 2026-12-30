@@ -4,8 +4,12 @@ export type CameraState = "Idle" | "Suspicious" | "Alerted" | "Disabled"
 export type SuspicionState = "Hidden" | "Suspicious" | "Alerted"
 export type SecurityCameraStatus = "ONLINE" | "SUSPICIOUS" | "ALERTED" | "OFFLINE"
 export type MovementPosture = "Crouch" | "Walk" | "Sprint"
-export type GuardState = "Patrol" | "Suspicious" | "Alerted" | "Combat"
+export type NoiseKind = "Movement" | "Gunshot"
+export type NoiseLevel = MovementPosture | "Gunshot"
+export type GuardState = "Patrol" | "Suspicious" | "Alerted" | "Combat" | "Neutralized"
 export type GuardCone = "Short" | "Long"
+export type MissionState = "Active" | "Failed"
+export type WeaponFireMode = "Auto" | "Semi"
 
 export type CameraSettings = {
 	sweepAngle: number,
@@ -58,12 +62,48 @@ export type NoiseLevelConfig = {
 }
 
 export type NoiseEvent = {
+	kind: NoiseKind,
 	source: Player,
-	level: MovementPosture,
+	level: NoiseLevel,
 	position: Vector3,
 	radius: number,
 	loudness: number,
 	emittedAt: number,
+}
+
+export type WeaponState = {
+	ammoInMagazine: number,
+	ammoReserve: number,
+	magazineSize: number,
+	isReloading: boolean,
+	reloadRemaining: number,
+	weaponActive: boolean,
+	roundId: number,
+	lastAcceptedShotId: number,
+}
+
+export type WeaponShotEvent = {
+	shooter: Player,
+	shotId: number,
+	guardId: string?,
+	origin: Vector3,
+	hitPosition: Vector3,
+	hitGuard: boolean,
+	neutralized: boolean,
+}
+
+export type GuardCombatFxEvent = {
+	kind: string,
+	guardId: string,
+	origin: Vector3?,
+	target: Vector3?,
+	duration: number?,
+	hitPosition: Vector3?,
+	hitPlayer: boolean?,
+}
+
+export type MissionStateEvent = {
+	state: MissionState,
 }
 
 export type GuardVisibility = {
@@ -104,6 +144,7 @@ export type GuardFsmConfig = {
 
 export type GuardIntent = {
 	moveTarget: Vector3?,
+	strafeDirection: Vector3?,
 	walkSpeed: number,
 	lookTarget: Vector3?,
 	bodyFaceTarget: Vector3?,
@@ -121,6 +162,8 @@ export type GuardAgent = {
 	lastSeenAt: number,
 	alertSearchUntil: number,
 	stateEnteredAt: number,
+	combatStrafeDirection: number,
+	combatStrafeSwitchAt: number,
 }
 
 export type GuardContext = {

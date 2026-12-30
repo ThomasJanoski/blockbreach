@@ -10,6 +10,7 @@ local Spring = require(Shared.Spring)
 
 local FirstPersonController = require(script.Parent.FirstPersonController)
 local InputController = require(script.Parent.InputController)
+local WeaponFeedbackController = require(script.Parent.WeaponFeedbackController)
 
 local TEMPLATE_FOLDER_NAME = "Viewmodels"
 local RIG_TEMPLATE_NAME = "PlaceholderViewmodel"
@@ -51,6 +52,10 @@ local tabletRaised = false
 local rig: Model? = nil
 local aimAttachment: Attachment? = nil
 local aimLocalCFrame = CFrame.identity
+local slidePart: BasePart? = nil
+local slideRestOffset = CFrame.identity
+local muzzleAttachment: Attachment? = nil
+local equippedListeners: { (boolean) -> () } = {}
 
 local positionSpring: Spring.Spring<Vector3> = Spring.new(Vector3.zero, SPRING_FREQUENCY, SPRING_DAMPING)
 local rotationSpring: Spring.Spring<Vector3> = Spring.new(Vector3.zero, SPRING_FREQUENCY, SPRING_DAMPING)
@@ -206,6 +211,9 @@ local function onRenderStep(deltaTime: number): ()
 		+ bobRotation
 		+ leanRotation
 
+	targetPosition += WeaponFeedbackController.getViewmodelPositionOffset()
+	targetRotation += WeaponFeedbackController.getViewmodelRotationOffset()
+
 	positionSpring.Target = targetPosition
 	rotationSpring.Target = targetRotation
 	positionSpring:Step(dt)
@@ -213,7 +221,19 @@ local function onRenderStep(deltaTime: number): ()
 
 	local localCFrame = CFrame.new(positionSpring.Value)
 		* CFrame.Angles(rotationSpring.Value.X, rotationSpring.Value.Y, rotationSpring.Value.Z)
-	currentRig:PivotTo(camera.CFrame * localCFrame)
+	local finalRigCFrame = camera.CFrame * localCFrame
+	currentRig:PivotTo(finalRigCFrame)
+
+	local slide = slidePart
+	if slide ~= nil and slide.Parent ~= nil then
+		slide.CFrame = finalRigCFrame
+			* slideRestOffset
+			* CFrame.new(0, 0, WeaponFeedbackController.getSlideOffset())
+	end
+	local muzzle = muzzleAttachment
+	if muzzle ~= nil then
+		WeaponFeedbackController.setMuzzleCFrame(muzzle.WorldCFrame)
+	end
 
 	fovSpring.Target = if adsActive then ADS_FOV else BASE_FOV
 	fovSpring:Step(dt)
@@ -250,6 +270,22 @@ function ViewmodelController.start(): ()
 	local initialPivot = clone:GetPivot()
 	aimLocalCFrame = initialPivot:Inverse() * typedAttachment.WorldCFrame
 
+	local slideInstance = clone:FindFirstChild("Slide", true)
+	local muzzleInstance = clone:FindFirstChild("Muzzle", true)
+	if
+		slideInstance ~= nil
+		and slideInstance:IsA("BasePart")
+		and muzzleInstance ~= nil
+		and muzzleInstance:IsA("Attachment")
+	then
+		slidePart = slideInstance
+		slideRestOffset = initialPivot:Inverse() * slideInstance.CFrame
+		muzzleAttachment = muzzleInstance
+		WeaponFeedbackController.bindViewmodel(clone, slideInstance, slideRestOffset, muzzleInstance)
+	else
+		warn("[ViewmodelController] PlaceholderCarbine is missing Slide or Muzzle.")
+	end
+
 	local camera = Workspace.CurrentCamera
 	if camera == nil then
 		camera = Workspace:WaitForChild("Camera") :: Camera
@@ -271,11 +307,12 @@ function ViewmodelController.start(): ()
 	aimAttachment = typedAttachment
 	started = true
 
+	WeaponFeedbackController.reset()
 	toggleWeaponConnection = InputController.getAction("ToggleWeapon").Pressed:Connect(function()
 		if tabletRaised then
 			return
 		end
-		equipped = not equipped
+		ViewmodelController.setEquipped(not equipped)
 	end)
 
 	RunService:BindToRenderStep(
@@ -287,6 +324,30 @@ end
 
 function ViewmodelController.setTabletRaised(raised: boolean): ()
 	tabletRaised = raised
+end
+
+function ViewmodelController.setEquipped(newEquipped: boolean): ()
+	if equipped == newEquipped then
+		return
+	end
+	equipped = newEquipped
+	for _, listener in ipairs(equippedListeners) do
+		local ok, err = pcall(listener, equipped)
+		if not ok then
+			warn("[ViewmodelController] Equipped listener failed: " .. tostring(err))
+		end
+	end
+end
+
+function ViewmodelController.onEquippedChanged(callback: (boolean) -> ()): () -> ()
+	local listener = callback
+	table.insert(equippedListeners, listener)
+	return function()
+		local index = table.find(equippedListeners, listener)
+		if index ~= nil then
+			table.remove(equippedListeners, index)
+		end
+	end
 end
 
 function ViewmodelController.isEquipped(): boolean
@@ -313,7 +374,12 @@ function ViewmodelController.stop(): ()
 	local currentRig = rig
 	rig = nil
 	aimAttachment = nil
+	slidePart = nil
+	slideRestOffset = CFrame.identity
+	muzzleAttachment = nil
 	previousLookVector = nil
+	table.clear(equippedListeners)
+	WeaponFeedbackController.unbindViewmodel()
 	if currentRig ~= nil then
 		currentRig:Destroy()
 	end

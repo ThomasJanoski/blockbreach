@@ -191,6 +191,15 @@ function SuspicionService.flush(): ()
 	end
 end
 
+function SuspicionService.resetAll(): ()
+	table.clear(sourceRecords)
+	table.clear(lastSentLevels)
+	table.clear(lastSentStates)
+	if started then
+		SuspicionService.flush()
+	end
+end
+
 function SuspicionService.start(): ()
 	if started then
 		return

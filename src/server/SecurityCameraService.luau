@@ -300,6 +300,18 @@ function SecurityCameraService.disableCamerasByBreakerId(breakerId: string): num
 	return disabledCount
 end
 
+function SecurityCameraService.resetForRound(): ()
+	for _, runtime in pairs(cameras) do
+		runtime.isPowered = true
+		runtime.elapsed = 0
+		runtime.head:PivotTo(runtime.basePivot)
+		setCameraState(runtime, SecurityConfig.CAMERA_STATES.IDLE)
+		applyLedVisual(runtime.led, SecurityConfig.CAMERA_STATES.IDLE)
+		SuspicionService.clearCamera(runtime.cameraId)
+	end
+	SuspicionService.flush()
+end
+
 function SecurityCameraService.getSnapshots(): { Types.SecurityCameraSnapshot }
 	local snapshots: { Types.SecurityCameraSnapshot } = {}
 
