@@ -7,6 +7,7 @@ local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+local InteractionConfig = require(Shared.InteractionConfig)
 local LootConfig = require(Shared.LootConfig)
 local Remotes = require(Shared.Remotes)
 local Types = require(Shared.Types)
@@ -45,6 +46,7 @@ type PlayerRecord = {
 	inExtractionZone: boolean,
 	revision: number,
 	lastDropAt: number,
+	lastDepositAt: number,
 }
 
 type LoadListener = {
@@ -90,6 +92,7 @@ local function getRecord(player: Player): PlayerRecord
 			inExtractionZone = false,
 			revision = 0,
 			lastDropAt = -math.huge,
+			lastDepositAt = -math.huge,
 		}
 		records[player] = record
 	end
@@ -276,6 +279,20 @@ local function registerLootItem(instance: Instance): ()
 		warn(string.format("[LootService] Duplicate LootId '%s' in %s", lootIdValue, instance:GetFullName()))
 		return
 	end
+
+	-- LootConfig.LOOT_CATALOG is the canonical source of name/value/weight.
+	-- Mirror it back to the instance attributes so client HUD/readers stay in
+	-- sync with the single tuning table.
+	local catalogDefinition = LootConfig.getDefinition(lootIdValue)
+	if catalogDefinition ~= nil then
+		lootNameValue = catalogDefinition.displayName
+		lootValueValue = catalogDefinition.value
+		lootWeightValue = catalogDefinition.weight
+		instance:SetAttribute(LootConfig.ATTRIBUTES.LOOT_NAME, lootNameValue)
+		instance:SetAttribute(LootConfig.ATTRIBUTES.LOOT_VALUE, lootValueValue)
+		instance:SetAttribute(LootConfig.ATTRIBUTES.LOOT_WEIGHT, lootWeightValue)
+	end
+
 	if typeof(lootNameValue) ~= "string" or lootNameValue == "" then
 		warn("[LootService] Missing or invalid LootName in " .. instance:GetFullName())
 		return
@@ -446,7 +463,7 @@ local function hasLineOfSight(character: Model, origin: Vector3, runtime: LootRu
 	if result == nil then
 		return true
 	end
-	return result.Distance >= distance - LootConfig.INTERACTION.LINE_OF_SIGHT_EPSILON
+	return result.Distance >= distance - InteractionConfig.LOOT.LINE_OF_SIGHT_EPSILON
 end
 
 local function validatePickup(player: Player, runtime: LootRuntime): boolean
@@ -457,10 +474,10 @@ local function validatePickup(player: Player, runtime: LootRuntime): boolean
 	if character == nil or root == nil or origin == nil then
 		return false
 	end
-	if (root.Position - runtime.referencePart.Position).Magnitude > LootConfig.INTERACTION.MAX_PICKUP_DISTANCE then
+	if (root.Position - runtime.referencePart.Position).Magnitude > InteractionConfig.LOOT.MAX_PICKUP_DISTANCE then
 		return false
 	end
-	if math.abs(root.Position.Y - runtime.referencePart.Position.Y) > LootConfig.INTERACTION.MAX_VERTICAL_DELTA then
+	if math.abs(root.Position.Y - runtime.referencePart.Position.Y) > InteractionConfig.LOOT.MAX_VERTICAL_DELTA then
 		return false
 	end
 	return hasLineOfSight(character, origin, runtime)
@@ -530,9 +547,10 @@ local function computeDropCFrame(runtime: LootRuntime, character: Model, root: B
 	local minApproachDot = 0.25
 	-- Probe past the drop point and correct for the hit normal so even an angled wall
 	-- keeps the whole item footprint outside the wall.
-	local probeDistance = LootConfig.INTERACTION.DROP_DISTANCE + itemRadius / minApproachDot
+	local dropConfig = InteractionConfig.LOOT
+	local probeDistance = dropConfig.DROP_DISTANCE + itemRadius / minApproachDot
 	local horizontalHit = Workspace:Raycast(origin, flatLook * probeDistance, params)
-	local forwardDistance = LootConfig.INTERACTION.DROP_DISTANCE
+	local forwardDistance = dropConfig.DROP_DISTANCE
 	if horizontalHit ~= nil then
 		local flatNormal = Vector3.new(horizontalHit.Normal.X, 0, horizontalHit.Normal.Z)
 		local approachDot = minApproachDot
@@ -540,14 +558,14 @@ local function computeDropCFrame(runtime: LootRuntime, character: Model, root: B
 			approachDot = math.max(minApproachDot, math.abs(flatLook:Dot(flatNormal.Unit)))
 		end
 		local clearance = itemRadius / approachDot
-		forwardDistance = math.min(LootConfig.INTERACTION.DROP_DISTANCE, horizontalHit.Distance - clearance)
+		forwardDistance = math.min(dropConfig.DROP_DISTANCE, horizontalHit.Distance - clearance)
 		if forwardDistance < 0.35 then
 			return nil
 		end
 	end
 
 	local flatPoint = origin + flatLook * forwardDistance
-	local floorProbeHeight = LootConfig.INTERACTION.DROP_FLOOR_PROBE_HEIGHT
+	local floorProbeHeight = dropConfig.DROP_FLOOR_PROBE_HEIGHT
 	local floorStart = Vector3.new(flatPoint.X, origin.Y + floorProbeHeight, flatPoint.Z)
 	local floorHit = Workspace:Raycast(floorStart, Vector3.new(0, -(floorProbeHeight + 20), 0), params)
 	if floorHit == nil then
@@ -555,7 +573,7 @@ local function computeDropCFrame(runtime: LootRuntime, character: Model, root: B
 	end
 
 	local _, spawnYaw, _ = runtime.spawnPivot:ToOrientation()
-	local supportY = floorHit.Position.Y + runtime.baseOffsetY + LootConfig.INTERACTION.DROP_FLOOR_CLEARANCE
+	local supportY = floorHit.Position.Y + runtime.baseOffsetY + dropConfig.DROP_FLOOR_CLEARANCE
 	return CFrame.new(flatPoint.X, supportY, flatPoint.Z) * CFrame.Angles(0, spawnYaw, 0)
 end
 
@@ -569,7 +587,7 @@ local function handleDrop(player: Player): ()
 
 	local record = getRecord(player)
 	local now = os.clock()
-	if (now - record.lastDropAt) < LootConfig.INTERACTION.DROP_COOLDOWN then
+	if (now - record.lastDropAt) < InteractionConfig.LOOT.DROP_COOLDOWN then
 		return
 	end
 	local count = #record.carried
@@ -610,6 +628,10 @@ local function handleDeposit(player: Player): ()
 	end
 
 	local record = getRecord(player)
+	local now = os.clock()
+	if (now - record.lastDepositAt) < InteractionConfig.LOOT.DEPOSIT_COOLDOWN then
+		return
+	end
 	if #record.carried == 0 then
 		return
 	end
@@ -617,6 +639,7 @@ local function handleDeposit(player: Player): ()
 		refreshZoneMembership(record, player)
 		return
 	end
+	record.lastDepositAt = now
 
 	local depositedValue = 0
 	for _, runtime in ipairs(record.carried) do
@@ -644,6 +667,7 @@ local function releasePlayerItems(player: Player, record: PlayerRecord, resetSec
 		record.securedValue = 0
 	end
 	record.lastDropAt = -math.huge
+	record.lastDepositAt = -math.huge
 end
 
 local function handleCharacterAdded(player: Player): ()
@@ -789,6 +813,7 @@ function LootService.resetForRound(): ()
 		record.carriedValue = 0
 		record.securedValue = 0
 		record.lastDropAt = -math.huge
+		record.lastDepositAt = -math.huge
 		refreshZoneMembership(record, player)
 		notifyLoadChanged(player)
 	end

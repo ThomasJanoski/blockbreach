@@ -90,9 +90,7 @@ local SecurityConfig = {
 	SUSPICION_DECAY_RATE = 40,
 	ALERT_HOLD_TIME = 5,
 
-	MAX_INTERACTION_DISTANCE = 8,
-	INTERACTION_DISTANCE_MARGIN = 2,
-	INTERACTION_COOLDOWN = 1.5,
+	-- Interaction timings and distances live in InteractionConfig.POWER_BREAKER.
 	INTERACTION_KEY_CODE = Enum.KeyCode.F,
 }
 

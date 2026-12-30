@@ -7,7 +7,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
-local LootConfig = require(Shared.LootConfig)
+local InteractionConfig = require(Shared.InteractionConfig)
 local Remotes = require(Shared.Remotes)
 local SecurityConfig = require(Shared.SecurityConfig)
 local UiTheme = require(Shared.UiTheme)
@@ -21,6 +21,7 @@ local TabletController = require(script.Parent.TabletController)
 local TakedownController = require(script.Parent.TakedownController)
 
 type CandidateKind = "Breaker" | "Extract" | "Deposit" | "Pickup" | "Takedown"
+type HoldKind = "Extract" | "DepositExtract"
 type Candidate = {
 	kind: CandidateKind,
 	pickup: LootController.PickupCandidate?,
@@ -29,7 +30,10 @@ type Candidate = {
 
 local COLORS = UiTheme.COLORS
 local SCAN_INTERVAL = 0.1
-local DROP_CLIENT_COOLDOWN = 0.25
+local DROP_CLIENT_COOLDOWN = InteractionConfig.LOOT.DROP_COOLDOWN
+local DEPOSIT_CLIENT_COOLDOWN = InteractionConfig.LOOT.DEPOSIT_COOLDOWN
+local PICKUP_CLIENT_COOLDOWN = InteractionConfig.LOOT.PICKUP_COOLDOWN
+local EXTRACT_HOLD_DURATION = InteractionConfig.LOOT.EXTRACT_HOLD_DURATION
 local BREAKER_DECAY_RATE = 6
 
 local InteractionController = {}
@@ -46,6 +50,7 @@ local holdActive = false
 local holdSent = false
 local holdStartedAt = 0
 local holdProgress = 0
+local holdKind: HoldKind? = nil
 
 local activeBreakerPrompt: ProximityPrompt? = nil
 local breakerConnections: { RBXScriptConnection } = {}
@@ -159,6 +164,19 @@ local function cancelHold(): ()
 	holdActive = false
 	holdSent = false
 	holdProgress = 0
+	holdKind = nil
+end
+
+local function isHoldValidForCandidate(candidate: Candidate?): boolean
+	if candidate == nil or not holdActive then
+		return false
+	end
+	if holdKind == "Extract" then
+		return candidate.kind == "Extract"
+	elseif holdKind == "DepositExtract" then
+		return candidate.kind == "Deposit" and LootController.getSnapshot().canExtract
+	end
+	return false
 end
 
 local function selectCandidate(player: Player): Candidate?
@@ -170,11 +188,13 @@ local function selectCandidate(player: Player): Candidate?
 	end
 
 	local snapshot = LootController.getSnapshot()
-	if snapshot.inExtractionZone and snapshot.canExtract then
-		return { kind = "Extract", pickup = nil, guardId = nil }
-	end
+	-- Deposit has priority while carrying loot, even after the goal is met.
+	-- A quick tap deposits; holding F extracts (handled in onInteractPressed).
 	if snapshot.inExtractionZone and snapshot.canDeposit then
 		return { kind = "Deposit", pickup = nil, guardId = nil }
+	end
+	if snapshot.inExtractionZone and snapshot.canExtract then
+		return { kind = "Extract", pickup = nil, guardId = nil }
 	end
 
 	local pickup = LootController.findPickupCandidate(player)
@@ -240,7 +260,17 @@ local function renderPrompt(): ()
 			actionText = "HOLD F  //  EXTRACT LOOT"
 		end
 	elseif candidate.kind == "Deposit" then
-		actionText = "TAP F  //  DEPOSIT " .. formatMoney(LootController.getSnapshot().carriedValue)
+		local snapshot = LootController.getSnapshot()
+		if holdActive and holdKind == "DepositExtract" then
+			actionText = "EXTRACTING LOOT"
+			progress = holdProgress
+		elseif snapshot.canExtract then
+			actionText = "TAP F // DEPOSIT "
+				.. formatMoney(snapshot.carriedValue)
+				.. "  //  HOLD F // EXTRACT"
+		else
+			actionText = "TAP F  //  DEPOSIT " .. formatMoney(snapshot.carriedValue)
+		end
 	elseif candidate.kind == "Pickup" then
 		local pickup = candidate.pickup
 		if pickup ~= nil then
@@ -369,7 +399,7 @@ local function updateHold(player: Player): ()
 	end
 
 	local fresh = selectCandidate(player)
-	if fresh == nil or fresh.kind ~= "Extract" then
+	if not isHoldValidForCandidate(fresh) then
 		cancelHold()
 		currentCandidate = fresh
 		renderPrompt()
@@ -377,7 +407,7 @@ local function updateHold(player: Player): ()
 	end
 
 	local now = os.clock()
-	holdProgress = math.clamp((now - holdStartedAt) / LootConfig.INTERACTION.EXTRACT_HOLD_TIME, 0, 1)
+	holdProgress = math.clamp((now - holdStartedAt) / EXTRACT_HOLD_DURATION, 0, 1)
 	local radial = radialPrompt
 	if radial ~= nil then
 		radial.setProgress(holdProgress)
@@ -409,20 +439,32 @@ local function onInteractPressed(): ()
 	end
 
 	if candidate.kind == "Extract" then
-		-- A new press is required every time; a held F after depositing never starts a hold.
+		-- Extraction always requires a fresh hold.
 		holdActive = true
+		holdKind = "Extract"
 		holdSent = false
 		holdProgress = 0
 		holdStartedAt = os.clock()
 		renderPrompt()
 	elseif candidate.kind == "Deposit" then
-		localActionCooldownUntil = now + 0.2
-		Remotes.sendRequestDepositLoot()
-		renderPrompt()
+		local snapshot = LootController.getSnapshot()
+		if snapshot.canExtract then
+			-- Quick release deposits; holding through the full duration extracts.
+			holdActive = true
+			holdKind = "DepositExtract"
+			holdSent = false
+			holdProgress = 0
+			holdStartedAt = os.clock()
+			renderPrompt()
+		else
+			localActionCooldownUntil = now + DEPOSIT_CLIENT_COOLDOWN
+			Remotes.sendRequestDepositLoot()
+			renderPrompt()
+		end
 	elseif candidate.kind == "Pickup" then
 		local pickup = candidate.pickup
 		if pickup ~= nil and pickup.affordable then
-			localActionCooldownUntil = now + 0.15
+			localActionCooldownUntil = now + PICKUP_CLIENT_COOLDOWN
 			Remotes.sendRequestPickupLoot(pickup.lootId)
 		end
 		renderPrompt()
@@ -437,10 +479,23 @@ local function onInteractPressed(): ()
 end
 
 local function onInteractReleased(): ()
-	if holdActive then
-		cancelHold()
-		renderPrompt()
+	if not holdActive then
+		return
 	end
+	local releasedKind = holdKind
+	local alreadySent = holdSent
+	cancelHold()
+
+	-- Releasing before the hold completes is a deposit tap, never an extract.
+	if releasedKind == "DepositExtract" and not alreadySent then
+		local snapshot = LootController.getSnapshot()
+		local now = os.clock()
+		if snapshot.inExtractionZone and snapshot.canDeposit and now >= localActionCooldownUntil then
+			localActionCooldownUntil = now + DEPOSIT_CLIENT_COOLDOWN
+			Remotes.sendRequestDepositLoot()
+		end
+	end
+	renderPrompt()
 end
 
 local function onDropPressed(): ()
@@ -505,7 +560,7 @@ function InteractionController.start(): ()
 			scanAccumulator = 0
 			local selected = selectCandidate(player)
 			currentCandidate = selected
-			if holdActive and (selected == nil or selected.kind ~= "Extract") then
+			if holdActive and not isHoldValidForCandidate(selected) then
 				cancelHold()
 			end
 			renderPrompt()

@@ -5,6 +5,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+local InteractionConfig = require(Shared.InteractionConfig)
 local SecurityConfig = require(Shared.SecurityConfig)
 local Types = require(Shared.Types)
 
@@ -15,6 +16,7 @@ type BreakerRuntime = {
 	instance: Instance,
 	prompt: ProximityPrompt,
 	referencePart: BasePart,
+	frontAttachment: Attachment?,
 	breakerId: string,
 	used: boolean,
 	lastTriggerAt: number,
@@ -65,15 +67,42 @@ local function applyOriginalVisual(runtime: BreakerRuntime): ()
 	end
 end
 
-local function hasLineOfSight(character: Model, origin: Vector3, runtime: BreakerRuntime): boolean
-	local delta = runtime.referencePart.Position - origin
+local BREAKER_CONFIG = InteractionConfig.POWER_BREAKER
+
+local function getFrontTarget(runtime: BreakerRuntime): (Vector3, Vector3)
+	local attachment = runtime.frontAttachment
+	if attachment ~= nil and attachment.Parent ~= nil then
+		local worldCFrame = attachment.WorldCFrame
+		return worldCFrame.Position, worldCFrame.LookVector
+	end
+	-- Fallback for legacy breakers without the frontal attachment: the front
+	-- of a BreakerBox is its local +Z axis (WorldCFrame.ZVector).
+	local reference = runtime.referencePart
+	return reference.Position, reference.CFrame.ZVector
+end
+
+local function hasLineOfSight(
+	character: Model,
+	origin: Vector3,
+	targetPosition: Vector3,
+	frontNormal: Vector3
+): boolean
+	local delta = targetPosition - origin
 	local distance = delta.Magnitude
 	if distance < 0.05 then
 		return true
 	end
 
+	-- The player must be on the front side of the breaker, not behind the wall
+	-- or behind the casing.
+	if distance > 0.05 and (-delta / distance):Dot(frontNormal) < BREAKER_CONFIG.MIN_FACING_DOT then
+		return false
+	end
+
 	local raycastParams = RaycastParams.new()
 	raycastParams.FilterType = Enum.RaycastFilterType.Exclude
+	-- Only the character is excluded. Any solid world part (walls, partitions,
+	-- the breaker casing) blocks the ray before the front attachment target.
 	raycastParams.FilterDescendantsInstances = { character }
 	raycastParams.RespectCanCollide = true
 	raycastParams.IgnoreWater = true
@@ -82,10 +111,7 @@ local function hasLineOfSight(character: Model, origin: Vector3, runtime: Breake
 	if result == nil then
 		return true
 	end
-	if result.Instance:IsDescendantOf(runtime.instance) then
-		return true
-	end
-	return result.Distance >= distance - SecurityConfig.RAY_EPSILON
+	return result.Distance >= distance - BREAKER_CONFIG.LINE_OF_SIGHT_EPSILON
 end
 
 local function validateInteraction(runtime: BreakerRuntime, player: Player): boolean
@@ -104,12 +130,11 @@ local function validateInteraction(runtime: BreakerRuntime, player: Player): boo
 		return false
 	end
 
-	local allowedDistance = math.min(
-		runtime.prompt.MaxActivationDistance,
-		SecurityConfig.MAX_INTERACTION_DISTANCE
-	) + SecurityConfig.INTERACTION_DISTANCE_MARGIN
+	local targetPosition, frontNormal = getFrontTarget(runtime)
+	local allowedDistance = math.min(runtime.prompt.MaxActivationDistance, BREAKER_CONFIG.MAX_DISTANCE)
+		+ BREAKER_CONFIG.DISTANCE_MARGIN
 
-	if (root.Position - runtime.referencePart.Position).Magnitude > allowedDistance then
+	if (root.Position - targetPosition).Magnitude > allowedDistance then
 		return false
 	end
 
@@ -118,7 +143,7 @@ local function validateInteraction(runtime: BreakerRuntime, player: Player): boo
 		then head.Position
 		else root.Position + Vector3.new(0, 1.5, 0)
 
-	return hasLineOfSight(character, origin, runtime)
+	return hasLineOfSight(character, origin, targetPosition, frontNormal)
 end
 
 local function triggerBreaker(runtime: BreakerRuntime, player: Player): ()
@@ -127,17 +152,18 @@ local function triggerBreaker(runtime: BreakerRuntime, player: Player): ()
 	end
 
 	local now = os.clock()
-	if now - runtime.lastTriggerAt < SecurityConfig.INTERACTION_COOLDOWN then
+	if now - runtime.lastTriggerAt < BREAKER_CONFIG.COOLDOWN then
+		return
+	end
+	-- Validate before consuming the interaction gate so blocked attempts do not
+	-- steal the next valid interaction window.
+	if not validateInteraction(runtime, player) then
 		return
 	end
 	if not InteractionGate.tryBegin(player, "PowerBreaker") then
 		return
 	end
 	runtime.lastTriggerAt = now
-
-	if not validateInteraction(runtime, player) then
-		return
-	end
 
 	runtime.used = true
 	runtime.instance:SetAttribute(SecurityConfig.ATTRIBUTES.IS_DISABLED, true)
@@ -189,9 +215,26 @@ local function registerBreaker(instance: Instance): ()
 	local prompt = promptInstance :: ProximityPrompt
 	prompt.KeyboardKeyCode = SecurityConfig.INTERACTION_KEY_CODE
 	prompt.Style = Enum.ProximityPromptStyle.Custom
+	prompt.HoldDuration = BREAKER_CONFIG.HOLD_DURATION
+	prompt.RequiresLineOfSight = true
+	prompt.MaxActivationDistance = BREAKER_CONFIG.MAX_DISTANCE
+
+	local frontAttachmentInstance = instance:FindFirstChild("BreakerPromptAttachment", true)
+	local frontAttachment: Attachment? = nil
+	if frontAttachmentInstance ~= nil and frontAttachmentInstance:IsA("Attachment") then
+		frontAttachment = frontAttachmentInstance
+	end
 
 	local referenceInstance: Instance? = nil
-	if instance:IsA("BasePart") then
+	if frontAttachment ~= nil and frontAttachment.Parent ~= nil and frontAttachment.Parent:IsA("BasePart") then
+		local attachmentParent = frontAttachment.Parent :: BasePart
+		referenceInstance = attachmentParent
+		-- Keep the prompt anchored to the frontal attachment even if the Studio
+		-- scene was not migrated yet.
+		if prompt.Parent ~= frontAttachment then
+			prompt.Parent = frontAttachment
+		end
+	elseif instance:IsA("BasePart") then
 		referenceInstance = instance
 	else
 		referenceInstance = instance:FindFirstChildWhichIsA("BasePart", true)
@@ -220,6 +263,7 @@ local function registerBreaker(instance: Instance): ()
 		instance = instance,
 		prompt = prompt,
 		referencePart = referencePart,
+		frontAttachment = frontAttachment,
 		breakerId = breakerId,
 		used = used,
 		lastTriggerAt = -math.huge,

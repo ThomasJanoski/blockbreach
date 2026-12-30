@@ -6,6 +6,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+local InteractionConfig = require(Shared.InteractionConfig)
 local LootConfig = require(Shared.LootConfig)
 local Remotes = require(Shared.Remotes)
 local Types = require(Shared.Types)
@@ -192,7 +193,7 @@ local function hasLineOfSight(character: Model, origin: Vector3, part: BasePart,
 	if result == nil then
 		return true
 	end
-	return result.Distance >= distance - LootConfig.INTERACTION.LINE_OF_SIGHT_EPSILON
+	return result.Distance >= distance - InteractionConfig.LOOT.LINE_OF_SIGHT_EPSILON
 end
 
 function LootController.getSnapshot(): Types.LootSnapshot
@@ -231,7 +232,7 @@ function LootController.findPickupCandidate(player: Player): PickupCandidate?
 		else root.Position + Vector3.new(0, 1.5, 0)
 
 	local best: PickupCandidate? = nil
-	local bestDistance = LootConfig.INTERACTION.MAX_PICKUP_DISTANCE + 1
+	local bestDistance = InteractionConfig.LOOT.MAX_PICKUP_DISTANCE + 1
 
 	for _, instance in ipairs(CollectionService:GetTagged(LootConfig.TAGS.LOOT_ITEM)) do
 		local state = instance:GetAttribute(LootConfig.ATTRIBUTES.LOOT_STATE)
@@ -246,8 +247,8 @@ function LootController.findPickupCandidate(player: Player): PickupCandidate?
 				local delta = referencePart.Position - root.Position
 				local distance = delta.Magnitude
 				if
-					distance <= LootConfig.INTERACTION.MAX_PICKUP_DISTANCE
-					and math.abs(delta.Y) <= LootConfig.INTERACTION.MAX_VERTICAL_DELTA
+					distance <= InteractionConfig.LOOT.MAX_PICKUP_DISTANCE
+					and math.abs(delta.Y) <= InteractionConfig.LOOT.MAX_VERTICAL_DELTA
 					and distance < bestDistance
 					and hasLineOfSight(character, origin, referencePart, instance)
 				then

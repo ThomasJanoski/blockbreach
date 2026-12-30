@@ -14,6 +14,8 @@ local StealthConfig = {
 		IS_NEUTRALIZED = "IsNeutralized",
 		WAYPOINT_INDEX = "WaypointIndex",
 		MOVEMENT_POSTURE = "MovementPosture",
+		STAMINA = "Stamina",
+		STAMINA_EXHAUSTED = "StaminaExhausted",
 	},
 
 	POSTURES = {
@@ -37,12 +39,52 @@ local StealthConfig = {
 			Sprint = 24,
 		},
 
+		-- Total eye-level drop while crouched (physical HipHeight drop + camera residual).
 		CROUCH_CAMERA_OFFSET_Y = -1.35,
 		CLIENT_SEND_INTERVAL = 0.05,
 		SERVER_MAX_CHANGES_PER_SECOND = 8,
 		SERVER_MIN_CHANGE_INTERVAL = 0.03,
 		RECONCILE_INTERVAL = 0.5,
 		SPEED_TOLERANCE = 2.0,
+
+		CROUCH = {
+			-- Default R15 HipHeight is ~2.0. Dropping 1.0 leaves a 1.0 target,
+			-- safely above the 0.85 floor so feet do not snag or sink.
+			HIP_HEIGHT_REDUCTION = 1.0,
+			MIN_HIP_HEIGHT = 0.85,
+			-- Extra clearance required above standing root top before uncrouching.
+			-- 0.55 keeps the player crouched under the 4.5-stud Duct_Ceiling
+			-- (where the standing root would otherwise barely fit under it).
+			STANDING_CLEARANCE_MARGIN = 0.55,
+			-- Server/client hysteresis for ceiling raycasts.
+			CEILING_CHECK_INTERVAL = 0.05,
+		},
+	},
+
+	-- Movement feel. Gravity and jump height are applied on the server so every
+	-- client gets the same dry, tactical jump arc.
+	JUMP = {
+		GRAVITY = 250,
+		HEIGHT = 4.0,
+		COOLDOWN = 0.14,
+	},
+
+	-- Authoritative stamina tuning (server PostureService).
+	STAMINA = {
+		MAX = 100,
+		SPRINT_DRAIN_PER_SECOND = 12,
+		-- Extra drain at full carried weight: 12/s -> 19.2/s.
+		SPRINT_WEIGHT_DRAIN_BONUS = 0.6,
+		JUMP_COST = 12,
+		REGEN_PER_SECOND = 18,
+		REGEN_DELAY = 0.8,
+		-- Exhausted state unlocks only after recovering this much stamina.
+		EXHAUST_RECOVERY_THRESHOLD = 20,
+		-- Minimum horizontal speed to count as sprinting (prevents standing drain).
+		MIN_SPRINT_SPEED = 2.5,
+		-- Server tick and attribute publish cadence.
+		UPDATE_INTERVAL = 0.1,
+		PUBLISH_VALUE_STEP = 0.5,
 	},
 
 	NOISE = {

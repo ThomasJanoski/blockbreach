@@ -14,6 +14,7 @@ local Types = require(Shared.Types)
 
 local EnergyFlowController = require(script.Parent.EnergyFlowController)
 local InputController = require(script.Parent.InputController)
+local JumpFeelController = require(script.Parent.JumpFeelController)
 local SecurityStateController = require(script.Parent.SecurityStateController)
 local TabletUi = require(script.Parent.TabletUi)
 local ViewmodelController = require(script.Parent.ViewmodelController)
@@ -22,8 +23,9 @@ local TEMPLATE_FOLDER_NAME = "Viewmodels"
 local TABLET_TEMPLATE_NAME = "PlaceholderTablet"
 local RENDER_BIND_NAME = "BlockBreachTablet"
 
-local SPRING_FREQUENCY = 11
-local SPRING_DAMPING = 1
+-- Raise/stow slightly slower so the tablet feels handled rather than snapped.
+local SPRING_FREQUENCY = 9.2
+local SPRING_DAMPING = 0.95
 
 -- The tablet template is authored with its screen facing local -Z (Front face),
 -- so both poses apply a 180 degree yaw to turn the screen toward the camera.
@@ -225,7 +227,7 @@ local function onRenderStep(deltaTime: number): ()
 
 	local localCFrame = CFrame.new(positionSpring.Value)
 		* CFrame.Angles(rotationSpring.Value.X, rotationSpring.Value.Y, rotationSpring.Value.Z)
-	model:PivotTo(camera.CFrame * localCFrame)
+	model:PivotTo(camera.CFrame * localCFrame * JumpFeelController.getViewmodelOffsetCFrame())
 
 	if raised then
 		updateAutoAim(camera)

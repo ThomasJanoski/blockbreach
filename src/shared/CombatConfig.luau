@@ -30,7 +30,7 @@ local CombatConfig = {
 		MAX_DISTANCE = 6.5,
 		REAR_HALF_ANGLE_DEGREES = 60,
 		MAX_VERTICAL_DELTA = 4.0,
-		COOLDOWN = 0.8,
+		-- Takedown cooldown lives in InteractionConfig.TAKEDOWN.
 		REQUEST_BUCKET_CAPACITY = 5,
 		REQUEST_BUCKET_REFILL = 4,
 		LINE_OF_SIGHT_EPSILON = 0.2,

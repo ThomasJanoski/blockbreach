@@ -6,6 +6,7 @@ local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local CombatConfig = require(Shared.CombatConfig)
+local InteractionConfig = require(Shared.InteractionConfig)
 local Remotes = require(Shared.Remotes)
 local StealthConfig = require(Shared.StealthConfig)
 
@@ -31,6 +32,7 @@ local requestConnection: RBXScriptConnection? = nil
 local playerRemovingConnection: RBXScriptConnection? = nil
 
 local CONFIG = CombatConfig.TAKEDOWN
+local TAKEDOWN_COOLDOWN = InteractionConfig.TAKEDOWN.COOLDOWN
 
 local function getRecord(player: Player): TakedownRecord
 	local record = records[player]
@@ -157,7 +159,7 @@ local function handleRequestTakedown(player: Player, guardId: unknown): ()
 		return
 	end
 
-	if (now - record.lastTakedownAt) < CONFIG.COOLDOWN then
+	if (now - record.lastTakedownAt) < TAKEDOWN_COOLDOWN then
 		return
 	end
 

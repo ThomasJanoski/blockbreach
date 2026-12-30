@@ -6,11 +6,12 @@ local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local CombatConfig = require(Shared.CombatConfig)
+local InteractionConfig = require(Shared.InteractionConfig)
 local Remotes = require(Shared.Remotes)
 local StealthConfig = require(Shared.StealthConfig)
 
 local CONFIG = CombatConfig.TAKEDOWN
-local LOCAL_ACTION_COOLDOWN = 0.35
+local LOCAL_ACTION_COOLDOWN = InteractionConfig.TAKEDOWN.CLIENT_COOLDOWN
 
 local TakedownController = {}
 

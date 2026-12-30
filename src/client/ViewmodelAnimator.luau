@@ -21,13 +21,14 @@ local INSPECT_HARD_END = 1.6
 local INSPECT_FREQUENCY = 12
 local INSPECT_DAMPING = 0.92
 
-local EQUIP_FREQUENCY = 5.0
-local EQUIP_DAMPING = 0.52
+-- Slightly slower than before so drawing the carbine reads as deliberate.
+local EQUIP_FREQUENCY = 4.1
+local EQUIP_DAMPING = 0.58
 local EQUIP_ROTATION_SNAP = Vector3.new(math.rad(-18), math.rad(20), math.rad(-26))
 local EQUIP_ROTATION_IMPULSE = Vector3.new(math.rad(-40), math.rad(55), math.rad(-70))
 local EQUIP_POSITION_SNAP = Vector3.new(0, -0.012, 0.06)
 local EQUIP_POSITION_IMPULSE = Vector3.new(0, 0, 0.4)
-local EQUIP_HOLD_TIME = 0.34
+local EQUIP_HOLD_TIME = 0.38
 local HOLSTER_ROTATION_SNAP = Vector3.new(math.rad(8), math.rad(-6), math.rad(13))
 
 local ViewmodelAnimator = {}

@@ -11,10 +11,11 @@ local StealthConfig = require(Shared.StealthConfig)
 
 local DamageFeedbackController = require(script.Parent.DamageFeedbackController)
 local InputController = require(script.Parent.InputController)
+local JumpFeelController = require(script.Parent.JumpFeelController)
 local PostureController = require(script.Parent.PostureController)
 local WeaponFeedbackController = require(script.Parent.WeaponFeedbackController)
 
-local CROUCH_DEPTH = math.abs(StealthConfig.POSTURE.CROUCH_CAMERA_OFFSET_Y)
+local CROUCH_TOTAL_DEPTH = math.abs(StealthConfig.POSTURE.CROUCH_CAMERA_OFFSET_Y)
 local LEAN_ROLL_RADIANS = math.rad(7)
 local LEAN_SIDE_OFFSET = 0.5
 local SPRING_FREQUENCY = 10
@@ -37,7 +38,7 @@ end
 local function onRenderStep(deltaTime: number): ()
 	local dt = math.clamp(deltaTime, 0, 0.1)
 
-	local crouchActive = PostureController.getPredictedPosture() == StealthConfig.POSTURES.CROUCH
+	local crouchActive = PostureController.isPhysicallyCrouched()
 	local leanRight = InputController.isDown("LeanRight")
 	local leanLeft = InputController.isDown("LeanLeft")
 
@@ -46,13 +47,19 @@ local function onRenderStep(deltaTime: number): ()
 	leanSpring.Target = leanTarget
 	crouchSpring:Step(dt)
 	leanSpring:Step(dt)
+	JumpFeelController.step(dt)
 
 	local crouchAlpha = math.clamp(crouchSpring.Value, 0, 1)
 	local leanAlpha = math.clamp(leanSpring.Value, -1, 1)
 
+	-- The R15 already drops physically via HipHeight. Only apply the remaining
+	-- eye-height difference here so the camera never double-dips.
+	local physicalDrop = PostureController.getPhysicalCrouchDrop()
+	local residualDepth = math.max(0, CROUCH_TOTAL_DEPTH - physicalDrop)
+
 	local camera = Workspace.CurrentCamera
 	if camera ~= nil then
-		local crouchOffset = -CROUCH_DEPTH * crouchAlpha
+		local crouchOffset = -residualDepth * crouchAlpha
 		local sideOffset = LEAN_SIDE_OFFSET * leanAlpha
 		local rollAngle = -LEAN_ROLL_RADIANS * leanAlpha
 		local recoil = WeaponFeedbackController.getCameraOffset()
@@ -62,6 +69,7 @@ local function onRenderStep(deltaTime: number): ()
 			* CFrame.Angles(0, 0, rollAngle)
 			* CFrame.Angles(recoil.X, recoil.Y, 0)
 			* CFrame.Angles(flinch.X, flinch.Y, flinch.Z)
+			* JumpFeelController.getCameraOffsetCFrame()
 	end
 end
 

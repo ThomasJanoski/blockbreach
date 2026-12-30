@@ -10,7 +10,9 @@ local Spring = require(Shared.Spring)
 
 local FirstPersonController = require(script.Parent.FirstPersonController)
 local InputController = require(script.Parent.InputController)
+local JumpFeelController = require(script.Parent.JumpFeelController)
 local LootController = require(script.Parent.LootController)
+local PostureController = require(script.Parent.PostureController)
 local SoundHelper = require(script.Parent.SoundHelper)
 local ViewmodelAnimator = require(script.Parent.ViewmodelAnimator)
 local WeaponFeedbackController = require(script.Parent.WeaponFeedbackController)
@@ -36,6 +38,18 @@ local FOV_DAMPING = 1
 local HIP_POSE = CFrame.new(0.27, -0.235, -0.82) * CFrame.Angles(math.rad(2), math.rad(-7), math.rad(-2.5))
 local HOLSTERED_POSE = CFrame.new(0.55, -1.25, -1.05) * CFrame.Angles(math.rad(-35), math.rad(10), math.rad(8))
 local TABLET_LOW_POSE = CFrame.new(0.46, -1.05, -1.22) * CFrame.Angles(math.rad(-28), math.rad(6), math.rad(4))
+
+-- Tactical sprint carry pose: weapon angled down to the side instead of
+-- centered at the hip.
+local SPRINT_POSE_POSITION = Vector3.new(-0.055, -0.065, 0.035)
+local SPRINT_POSE_ROTATION = Vector3.new(math.rad(-5), math.rad(-20), math.rad(16))
+local SPRINT_BLEND_FREQUENCY = 9
+local SPRINT_BLEND_DAMPING = 1
+local SPRINT_BOB_FREQUENCY_MULT = 1.26
+local SPRINT_BOB_AMPLITUDE_MULT = 1.32
+-- Slightly slower stance transitions for a more deliberate equip/holster.
+local STANCE_FREQUENCY = 8.5
+local STANCE_DAMPING = 1
 
 local SWAY_POSITION_GAIN = 0.18
 local SWAY_ROTATION_GAIN = 1.15
@@ -80,6 +94,9 @@ local swayRotationSpring: Spring.Spring<Vector3> = Spring.new(Vector3.zero, SWAY
 local fovSpring: Spring.Spring<number> = Spring.new(BASE_FOV, FOV_FREQUENCY, FOV_DAMPING)
 local loadSpring: Spring.Spring<number> = Spring.new(0, LOAD_FREQUENCY, LOAD_DAMPING)
 local adsBlendSpring: Spring.Spring<number> = Spring.new(0, ADS_BLEND_FREQUENCY, ADS_BLEND_DAMPING)
+local sprintSpring: Spring.Spring<number> = Spring.new(0, SPRINT_BLEND_FREQUENCY, SPRINT_BLEND_DAMPING)
+local holsterSpring: Spring.Spring<number> = Spring.new(0, STANCE_FREQUENCY, STANCE_DAMPING)
+local tabletStanceSpring: Spring.Spring<number> = Spring.new(0, STANCE_FREQUENCY, STANCE_DAMPING)
 
 local bobPhase = 0
 local lastStepIndex = 0
@@ -137,14 +154,14 @@ local function onRenderStep(deltaTime: number): ()
 	end
 	ViewmodelAnimator.step(dt)
 
-	local basePose: CFrame
-	if tabletRaised then
-		basePose = TABLET_LOW_POSE
-	elseif not equipped then
-		basePose = HOLSTERED_POSE
-	else
-		basePose = HIP_POSE
-	end
+	holsterSpring.Target = if not equipped then 1 else 0
+	tabletStanceSpring.Target = if tabletRaised then 1 else 0
+	holsterSpring:Step(dt)
+	tabletStanceSpring:Step(dt)
+
+	local holsterAlpha = math.clamp(holsterSpring.Value, 0, 1)
+	local tabletStanceAlpha = math.clamp(tabletStanceSpring.Value, 0, 1)
+	local basePose = HIP_POSE:Lerp(HOLSTERED_POSE, holsterAlpha):Lerp(TABLET_LOW_POSE, tabletStanceAlpha)
 
 	-- Mouse sway from camera look delta (ignores roll/lean changes).
 	local lookVector = camera.CFrame.LookVector
@@ -205,8 +222,20 @@ local function onRenderStep(deltaTime: number): ()
 		isGrounded = true
 	end
 
+	local sprintEligible = equipped
+		and not tabletRaised
+		and not adsActive
+		and isGrounded
+		and horizontalSpeed > WALK_SPEED_REFERENCE * 1.05
+		and PostureController.isSprintingLocally()
+	sprintSpring.Target = if sprintEligible then 1 else 0
+	sprintSpring:Step(dt)
+	local sprintAlpha = math.clamp(sprintSpring.Value, 0, 1)
+
 	local speedRatio = math.clamp(horizontalSpeed / WALK_SPEED_REFERENCE, 0, 1.4)
-	local bobFrequency = BOB_FREQUENCY * (1 - LOAD_BOB_FREQUENCY_DROP * load)
+	local bobFrequency = BOB_FREQUENCY
+		* (1 - LOAD_BOB_FREQUENCY_DROP * load)
+		* (1 + (SPRINT_BOB_FREQUENCY_MULT - 1) * sprintAlpha)
 	if isGrounded and speedRatio > 0.05 then
 		bobPhase += dt * bobFrequency * math.min(speedRatio, 1)
 	else
@@ -224,7 +253,9 @@ local function onRenderStep(deltaTime: number): ()
 		end
 	end
 
-	local bobWeight = speedRatio * (1 + LOAD_BOB_AMPLITUDE_GAIN * load)
+	local bobWeight = speedRatio
+		* (1 + LOAD_BOB_AMPLITUDE_GAIN * load)
+		* (1 + (SPRINT_BOB_AMPLITUDE_MULT - 1) * sprintAlpha)
 	if adsActive or tabletRaised or not equipped then
 		bobWeight = 0
 	end
@@ -254,11 +285,13 @@ local function onRenderStep(deltaTime: number): ()
 		+ bobOffset
 		+ leanOffset
 		+ LOAD_POSITION_OFFSET * poseLoad
+		+ SPRINT_POSE_POSITION * sprintAlpha
 	local targetRotation = poseRotation
 		+ swayRotationSpring.Value
 		+ bobRotation
 		+ leanRotation
 		+ LOAD_ROTATION_OFFSET * poseLoad
+		+ SPRINT_POSE_ROTATION * sprintAlpha
 
 	positionSpring.Target = targetPosition
 	rotationSpring.Target = targetRotation
@@ -284,7 +317,9 @@ local function onRenderStep(deltaTime: number): ()
 		poseCFrame = poseCFrame * ViewmodelAnimator.getPoseOffsetCFrame()
 	end
 
-	local localCFrame = poseCFrame * WeaponFeedbackController.getViewmodelRecoilCFrame()
+	local localCFrame = poseCFrame
+		* WeaponFeedbackController.getViewmodelRecoilCFrame()
+		* JumpFeelController.getViewmodelOffsetCFrame()
 	local finalRigCFrame = camera.CFrame * localCFrame
 	currentRig:PivotTo(finalRigCFrame)
 
@@ -389,6 +424,9 @@ function ViewmodelController.start(): ()
 	adsBlendSpring:SnapTo(0)
 	fovSpring:SnapTo(BASE_FOV)
 	loadSpring:SnapTo(LootController.getLoadRatio())
+	sprintSpring:SnapTo(0)
+	holsterSpring:SnapTo(0)
+	tabletStanceSpring:SnapTo(0)
 	previousLookVector = camera.CFrame.LookVector
 	bobPhase = 0
 	lastStepIndex = 0
@@ -527,6 +565,9 @@ function ViewmodelController.stop(): ()
 	table.clear(equippedListeners)
 	loadSpring:SnapTo(0)
 	adsBlendSpring:SnapTo(0)
+	sprintSpring:SnapTo(0)
+	holsterSpring:SnapTo(0)
+	tabletStanceSpring:SnapTo(0)
 	ViewmodelAnimator.stop()
 	WeaponFeedbackController.unbindViewmodel()
 	if currentRig ~= nil then

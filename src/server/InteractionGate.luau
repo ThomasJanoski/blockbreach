@@ -3,7 +3,7 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
-local LootConfig = require(Shared.LootConfig)
+local InteractionConfig = require(Shared.InteractionConfig)
 
 type GateRecord = {
 	lastAcceptedAt: number,
@@ -29,7 +29,7 @@ end
 function InteractionGate.tryBegin(player: Player, action: string): boolean
 	local record = getRecord(player)
 	local now = os.clock()
-	if (now - record.lastAcceptedAt) < LootConfig.INTERACTION.GATE_COOLDOWN then
+	if (now - record.lastAcceptedAt) < InteractionConfig.LOOT.GATE_COOLDOWN then
 		return false
 	end
 	record.lastAcceptedAt = now
