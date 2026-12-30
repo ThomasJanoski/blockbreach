@@ -8,6 +8,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local SecurityConfig = require(Shared.SecurityConfig)
 local Types = require(Shared.Types)
 
+local InteractionGate = require(script.Parent.InteractionGate)
 local SecurityCameraService = require(script.Parent.SecurityCameraService)
 
 type BreakerRuntime = {
@@ -127,6 +128,9 @@ local function triggerBreaker(runtime: BreakerRuntime, player: Player): ()
 
 	local now = os.clock()
 	if now - runtime.lastTriggerAt < SecurityConfig.INTERACTION_COOLDOWN then
+		return
+	end
+	if not InteractionGate.tryBegin(player, "PowerBreaker") then
 		return
 	end
 	runtime.lastTriggerAt = now

@@ -10,6 +10,7 @@ local Remotes = require(Shared.Remotes)
 local StealthConfig = require(Shared.StealthConfig)
 
 local GuardService = require(script.Parent.GuardService)
+local InteractionGate = require(script.Parent.InteractionGate)
 local PlayerHealthService = require(script.Parent.PlayerHealthService)
 
 type TakedownBucket = {
@@ -101,6 +102,10 @@ end
 
 local function handleRequestTakedown(player: Player, guardId: unknown): ()
 	if typeof(guardId) ~= "string" or guardId == "" or #guardId > 64 then
+		return
+	end
+
+	if not InteractionGate.tryBegin(player, "Takedown") then
 		return
 	end
 

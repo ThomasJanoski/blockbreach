@@ -27,6 +27,7 @@ local TabletController = {}
 
 local started = false
 local raised = false
+local inputLocked = false
 local tabletModel: Model? = nil
 local uiHandle: TabletUi.TabletUiHandle? = nil
 local unsubscribeSnapshot: (() -> ())? = nil
@@ -107,6 +108,13 @@ function TabletController.isRaised(): boolean
 	return raised
 end
 
+function TabletController.setInputLocked(locked: boolean): ()
+	inputLocked = locked
+	if locked then
+		applyRaisedState(false)
+	end
+end
+
 function TabletController.start(): ()
 	if started then
 		return
@@ -166,7 +174,7 @@ function TabletController.start(): ()
 	end)
 
 	toggleTabletConnection = InputController.getAction("ToggleTablet").Pressed:Connect(function()
-		if not started then
+		if not started or inputLocked then
 			return
 		end
 		applyRaisedState(not raised)
@@ -210,6 +218,7 @@ function TabletController.stop(): ()
 	end
 
 	raised = false
+	inputLocked = false
 end
 
 return TabletController

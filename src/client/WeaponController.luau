@@ -104,7 +104,7 @@ local function getLocalHumanoid(player: Player): Humanoid?
 end
 
 local function shouldWeaponBeActive(player: Player): boolean
-	if MissionController.isFailed() then
+	if MissionController.isEnded() then
 		return false
 	end
 	if not ViewmodelController.isEquipped() or TabletController.isRaised() then
@@ -137,7 +137,7 @@ end
 
 local function tryFire(): ()
 	local player = localPlayer
-	if not started or player == nil or MissionController.isFailed() then
+	if not started or player == nil or MissionController.isEnded() then
 		return
 	end
 	if not shouldWeaponBeActive(player) then
@@ -170,7 +170,7 @@ end
 
 local function tryReload(): ()
 	local player = localPlayer
-	if not started or player == nil or MissionController.isFailed() then
+	if not started or player == nil or MissionController.isEnded() then
 		return
 	end
 	if not shouldWeaponBeActive(player) then
@@ -260,10 +260,10 @@ local function onHeartbeat(): ()
 	end
 
 	local shouldBeActive = shouldWeaponBeActive(player)
-	-- Do not mirror the transient Failed state into the server. Firing is already
-	-- blocked by authoritative health, and a stale "false" racing the respawn would
-	-- leave the fresh weapon inactive until the player toggled it.
-	if not MissionController.isFailed() and lastActiveSent ~= shouldBeActive then
+	-- Do not mirror the transient Failed/Completed state into the server. Firing is already
+	-- blocked by authoritative health and mission state, and a stale "false" racing the
+	-- respawn would leave the fresh weapon inactive until the player toggled it.
+	if not MissionController.isEnded() and lastActiveSent ~= shouldBeActive then
 		lastActiveSent = shouldBeActive
 		Remotes.sendSetWeaponActive(shouldBeActive)
 	end

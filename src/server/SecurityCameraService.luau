@@ -12,6 +12,10 @@ local Types = require(Shared.Types)
 local CameraDetection = require(script.Parent.CameraDetection)
 local SuspicionService = require(script.Parent.SuspicionService)
 
+type StateChangedListener = {
+	callback: (string, Types.CameraState) -> (),
+}
+
 type CameraRuntime = {
 	model: Model,
 	head: Model,
@@ -30,6 +34,7 @@ type CameraRuntime = {
 local SecurityCameraService = {}
 
 local cameras: { [Model]: CameraRuntime } = {}
+local stateChangedListeners: { StateChangedListener } = {}
 local started = false
 local detectionAccumulator = 0
 local isBreakerPowerAvailable: (string) -> boolean = function(_breakerId: string): boolean
@@ -119,6 +124,15 @@ local function applyLedVisual(led: BasePart, state: Types.CameraState): ()
 	led.Transparency = visual.transparency
 end
 
+local function notifyStateChanged(cameraId: string, state: Types.CameraState): ()
+	for _, listener in ipairs(stateChangedListeners) do
+		local ok, err = pcall(listener.callback, cameraId, state)
+		if not ok then
+			warn("[SecurityCameraService] State listener failed: " .. tostring(err))
+		end
+	end
+end
+
 local function setCameraState(runtime: CameraRuntime, newState: Types.CameraState): ()
 	if runtime.state == newState then
 		return
@@ -127,6 +141,7 @@ local function setCameraState(runtime: CameraRuntime, newState: Types.CameraStat
 	runtime.state = newState
 	runtime.model:SetAttribute(SecurityConfig.ATTRIBUTES.CAMERA_STATE, newState)
 	applyLedVisual(runtime.led, newState)
+	notifyStateChanged(runtime.cameraId, newState)
 end
 
 local function disableCameraRuntime(runtime: CameraRuntime): ()
@@ -335,6 +350,18 @@ function SecurityCameraService.getSnapshots(): { Types.SecurityCameraSnapshot }
 	return snapshots
 end
 
+function SecurityCameraService.onCameraStateChanged(callback: (string, Types.CameraState) -> ()): () -> ()
+	local listener: StateChangedListener = { callback = callback }
+	table.insert(stateChangedListeners, listener)
+
+	return function()
+		local index = table.find(stateChangedListeners, listener)
+		if index ~= nil then
+			table.remove(stateChangedListeners, index)
+		end
+	end
+end
+
 function SecurityCameraService.start(powerAvailabilityCheck: ((string) -> boolean)?): ()
 	if started then
 		return
@@ -384,6 +411,7 @@ function SecurityCameraService.stop(): ()
 	for _, model in ipairs(trackedModels) do
 		unregisterCamera(model)
 	end
+	table.clear(stateChangedListeners)
 end
 
 return SecurityCameraService

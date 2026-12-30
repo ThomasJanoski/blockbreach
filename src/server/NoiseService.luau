@@ -5,9 +5,11 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+local LootConfig = require(Shared.LootConfig)
 local StealthConfig = require(Shared.StealthConfig)
 local Types = require(Shared.Types)
 
+local LootService = require(script.Parent.LootService)
 local PostureService = require(script.Parent.PostureService)
 
 type NoiseListener = {
@@ -43,24 +45,31 @@ local function getRecord(player: Player): NoiseRecord
 	return record
 end
 
-local function resolveNoiseLevel(declaredPosture: Types.MovementPosture, measuredSpeed: number): Types.MovementPosture
+local function resolveNoiseLevel(
+	declaredPosture: Types.MovementPosture,
+	measuredSpeed: number,
+	speedFactor: number
+): Types.MovementPosture
 	local postureConfig = StealthConfig.POSTURE
 	local tolerance = postureConfig.SPEED_TOLERANCE
+	local crouchLimit = postureConfig.SPEEDS.Crouch * speedFactor + tolerance
+	local walkLimit = postureConfig.SPEEDS.Walk * speedFactor + tolerance
+	local sprintLimit = postureConfig.SPEEDS.Sprint * speedFactor + tolerance
 
 	if declaredPosture == StealthConfig.POSTURES.SPRINT then
 		return StealthConfig.POSTURES.SPRINT
 	end
 
 	if declaredPosture == StealthConfig.POSTURES.CROUCH then
-		if measuredSpeed <= postureConfig.SPEEDS.Crouch + tolerance then
+		if measuredSpeed <= crouchLimit then
 			return StealthConfig.POSTURES.CROUCH
-		elseif measuredSpeed <= postureConfig.SPEEDS.Walk + tolerance then
+		elseif measuredSpeed <= walkLimit then
 			return StealthConfig.POSTURES.WALK
 		end
 		return StealthConfig.POSTURES.SPRINT
 	end
 
-	if measuredSpeed > postureConfig.SPEEDS.Sprint + tolerance then
+	if measuredSpeed > sprintLimit then
 		return StealthConfig.POSTURES.SPRINT
 	end
 	return StealthConfig.POSTURES.WALK
@@ -80,16 +89,20 @@ local function emitNoise(
 	level: Types.MovementPosture,
 	position: Vector3,
 	now: number,
-	kind: Types.NoiseKind
+	kind: Types.NoiseKind,
+	weightRatio: number
 ): ()
 	local levelConfig = StealthConfig.NOISE.LEVELS[level]
+	local weightMultiplier = 1 + math.clamp(weightRatio, 0, 1) * (LootConfig.CARRY.MAX_NOISE_MULTIPLIER - 1)
+	local radius = levelConfig.radius * weightMultiplier
+	local loudness = levelConfig.loudness * weightMultiplier
 	local noiseEvent: Types.NoiseEvent = {
 		kind = kind,
 		source = player,
 		level = level,
 		position = position,
-		radius = levelConfig.radius,
-		loudness = levelConfig.loudness,
+		radius = radius,
+		loudness = loudness,
 		emittedAt = now,
 	}
 
@@ -196,13 +209,21 @@ local function step(deltaTime: number): ()
 			record.accumulatedDistance = 0
 			if stepDistance <= noiseConfig.LOUD_TELEPORT_MAX_DISTANCE then
 				record.lastEmitAt = now
-				emitNoise(player, StealthConfig.POSTURES.SPRINT, root.Position, now, "Movement")
+				emitNoise(
+					player,
+					StealthConfig.POSTURES.SPRINT,
+					root.Position,
+					now,
+					"Movement",
+					LootService.getWeightRatio(player)
+				)
 			end
 			continue
 		end
 
 		local declaredPosture = PostureService.getPosture(player)
-		local effectiveLevel = resolveNoiseLevel(declaredPosture, measuredSpeed)
+		local speedFactor = PostureService.getWeightSpeedFactor(player)
+		local effectiveLevel = resolveNoiseLevel(declaredPosture, measuredSpeed, speedFactor)
 		local levelConfig = noiseConfig.LEVELS[effectiveLevel]
 
 		record.accumulatedDistance += stepDistance
@@ -213,7 +234,7 @@ local function step(deltaTime: number): ()
 		then
 			record.accumulatedDistance = 0
 			record.lastEmitAt = now
-			emitNoise(player, effectiveLevel, root.Position, now, "Movement")
+			emitNoise(player, effectiveLevel, root.Position, now, "Movement", LootService.getWeightRatio(player))
 		end
 	end
 end

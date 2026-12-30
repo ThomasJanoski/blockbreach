@@ -14,7 +14,7 @@ type PlayerHealthRecord = {
 	humanoid: Humanoid?,
 	health: number,
 	state: Types.MissionState,
-	failedAt: number,
+	endedAt: number,
 	healthConnection: RBXScriptConnection?,
 	diedConnection: RBXScriptConnection?,
 	characterAddedConnection: RBXScriptConnection?,
@@ -39,7 +39,7 @@ local function getRecord(player: Player): PlayerHealthRecord
 			humanoid = nil,
 			health = CombatConfig.PLAYER.MAX_HEALTH,
 			state = "Active",
-			failedAt = 0,
+			endedAt = 0,
 			healthConnection = nil,
 			diedConnection = nil,
 			characterAddedConnection = nil,
@@ -77,8 +77,8 @@ local function onHealthChanged(player: Player, humanoid: Humanoid, newHealth: nu
 	end
 end
 
-local function publishState(player: Player, state: Types.MissionState): ()
-	Remotes.publishMissionState(player, state)
+local function publishState(player: Player, state: Types.MissionState, result: Types.MissionResult?): ()
+	Remotes.publishMissionState(player, state, result)
 end
 
 local function failPlayer(player: Player, record: PlayerHealthRecord): ()
@@ -87,7 +87,7 @@ local function failPlayer(player: Player, record: PlayerHealthRecord): ()
 	end
 
 	record.state = "Failed"
-	record.failedAt = os.clock()
+	record.endedAt = os.clock()
 	record.health = 0
 
 	local humanoid = record.humanoid
@@ -127,7 +127,7 @@ local function setupCharacter(player: Player, character: Model): ()
 	record.humanoid = humanoid
 	record.health = CombatConfig.PLAYER.MAX_HEALTH
 	record.state = "Active"
-	record.failedAt = 0
+	record.endedAt = 0
 	record.applyingDamage = false
 
 	record.reconciling = true
@@ -247,12 +247,27 @@ function PlayerHealthService.getHealth(player: Player): number
 	return record.health
 end
 
-function PlayerHealthService.getFailedAt(player: Player): number
+function PlayerHealthService.completeMission(player: Player, result: Types.MissionResult): boolean
+	local record = records[player]
+	if record == nil or record.state ~= "Active" then
+		return false
+	end
+	if record.health <= 0 or record.character ~= player.Character then
+		return false
+	end
+
+	record.state = "Completed"
+	record.endedAt = os.clock()
+	publishState(player, "Completed", result)
+	return true
+end
+
+function PlayerHealthService.getEndedAt(player: Player): number
 	local record = records[player]
 	if record == nil then
 		return 0
 	end
-	return record.failedAt
+	return record.endedAt
 end
 
 function PlayerHealthService.isAlive(player: Player): boolean

@@ -8,8 +8,9 @@ export type NoiseKind = "Movement" | "Gunshot"
 export type NoiseLevel = MovementPosture | "Gunshot"
 export type GuardState = "Patrol" | "Suspicious" | "Alerted" | "Combat" | "Neutralized"
 export type GuardCone = "Short" | "Long"
-export type MissionState = "Active" | "Failed"
+export type MissionState = "Active" | "Failed" | "Completed"
 export type WeaponFireMode = "Auto" | "Semi"
+export type LootItemState = "Available" | "Carried" | "Dropped" | "Deposited"
 
 export type CameraSettings = {
 	sweepAngle: number,
@@ -102,8 +103,39 @@ export type GuardCombatFxEvent = {
 	hitPlayer: boolean?,
 }
 
+export type LootItemSummary = {
+	lootId: string,
+	lootName: string,
+	lootValue: number,
+	lootWeight: number,
+}
+
+export type LootSnapshot = {
+	revision: number,
+	carriedWeight: number,
+	carryCapacity: number,
+	carriedValue: number,
+	securedValue: number,
+	requiredValue: number,
+	inExtractionZone: boolean,
+	canDeposit: boolean,
+	canExtract: boolean,
+	carriedItems: { LootItemSummary },
+}
+
+export type MissionResult = {
+	lootTotal: number,
+	elapsedTime: number,
+	fullStealth: boolean,
+	stealthBonusRate: number,
+	stealthBonus: number,
+	totalPayout: number,
+	goalValue: number,
+}
+
 export type MissionStateEvent = {
 	state: MissionState,
+	result: MissionResult?,
 }
 
 export type GuardVisibility = {

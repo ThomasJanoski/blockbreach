@@ -19,6 +19,12 @@ local REQUEST_TAKEDOWN_NAME = "RequestTakedown"
 local GUARD_COMBAT_FX_NAME = "GuardCombatFx"
 local MISSION_STATE_CHANGED_NAME = "MissionStateChanged"
 local REQUEST_RESTART_NAME = "RequestRestart"
+local REQUEST_PICKUP_LOOT_NAME = "RequestPickupLoot"
+local REQUEST_DROP_LOOT_NAME = "RequestDropLoot"
+local REQUEST_DEPOSIT_LOOT_NAME = "RequestDepositLoot"
+local REQUEST_EXTRACT_NAME = "RequestExtract"
+local REQUEST_LOOT_STATE_NAME = "RequestLootState"
+local LOOT_STATE_UPDATED_NAME = "LootStateUpdated"
 
 local Remotes = {}
 
@@ -77,6 +83,12 @@ local requestTakedown: RemoteEvent
 local guardCombatFx: RemoteEvent
 local missionStateChanged: RemoteEvent
 local requestRestart: RemoteEvent
+local requestPickupLoot: RemoteEvent
+local requestDropLoot: RemoteEvent
+local requestDepositLoot: RemoteEvent
+local requestExtract: RemoteEvent
+local requestLootState: RemoteEvent
+local lootStateUpdated: RemoteEvent
 
 if RunService:IsServer() then
 	local folder = getOrCreateFolder()
@@ -93,6 +105,12 @@ if RunService:IsServer() then
 	guardCombatFx = getOrCreateEvent(folder, GUARD_COMBAT_FX_NAME)
 	missionStateChanged = getOrCreateEvent(folder, MISSION_STATE_CHANGED_NAME)
 	requestRestart = getOrCreateEvent(folder, REQUEST_RESTART_NAME)
+	requestPickupLoot = getOrCreateEvent(folder, REQUEST_PICKUP_LOOT_NAME)
+	requestDropLoot = getOrCreateEvent(folder, REQUEST_DROP_LOOT_NAME)
+	requestDepositLoot = getOrCreateEvent(folder, REQUEST_DEPOSIT_LOOT_NAME)
+	requestExtract = getOrCreateEvent(folder, REQUEST_EXTRACT_NAME)
+	requestLootState = getOrCreateEvent(folder, REQUEST_LOOT_STATE_NAME)
+	lootStateUpdated = getOrCreateEvent(folder, LOOT_STATE_UPDATED_NAME)
 else
 	local folder = waitForFolder()
 	suspicionUpdated = waitForEvent(folder, SUSPICION_UPDATED_NAME)
@@ -108,6 +126,12 @@ else
 	guardCombatFx = waitForEvent(folder, GUARD_COMBAT_FX_NAME)
 	missionStateChanged = waitForEvent(folder, MISSION_STATE_CHANGED_NAME)
 	requestRestart = waitForEvent(folder, REQUEST_RESTART_NAME)
+	requestPickupLoot = waitForEvent(folder, REQUEST_PICKUP_LOOT_NAME)
+	requestDropLoot = waitForEvent(folder, REQUEST_DROP_LOOT_NAME)
+	requestDepositLoot = waitForEvent(folder, REQUEST_DEPOSIT_LOOT_NAME)
+	requestExtract = waitForEvent(folder, REQUEST_EXTRACT_NAME)
+	requestLootState = waitForEvent(folder, REQUEST_LOOT_STATE_NAME)
+	lootStateUpdated = waitForEvent(folder, LOOT_STATE_UPDATED_NAME)
 end
 
 function Remotes.getSuspicionUpdated(): RemoteEvent
@@ -202,8 +226,11 @@ function Remotes.getMissionStateChanged(): RemoteEvent
 	return missionStateChanged
 end
 
-function Remotes.publishMissionState(player: Player, state: Types.MissionState): ()
-	local event: Types.MissionStateEvent = { state = state }
+function Remotes.publishMissionState(player: Player, state: Types.MissionState, result: Types.MissionResult?): ()
+	local event: Types.MissionStateEvent = {
+		state = state,
+		result = result,
+	}
 	missionStateChanged:FireClient(player, event)
 end
 
@@ -213,6 +240,58 @@ end
 
 function Remotes.sendRequestRestart(): ()
 	requestRestart:FireServer()
+end
+
+function Remotes.getRequestPickupLoot(): RemoteEvent
+	return requestPickupLoot
+end
+
+function Remotes.sendRequestPickupLoot(lootId: string): ()
+	requestPickupLoot:FireServer(lootId)
+end
+
+function Remotes.getRequestDropLoot(): RemoteEvent
+	return requestDropLoot
+end
+
+function Remotes.sendRequestDropLoot(): ()
+	requestDropLoot:FireServer()
+end
+
+function Remotes.getRequestDepositLoot(): RemoteEvent
+	return requestDepositLoot
+end
+
+function Remotes.sendRequestDepositLoot(): ()
+	requestDepositLoot:FireServer()
+end
+
+function Remotes.getRequestExtract(): RemoteEvent
+	return requestExtract
+end
+
+function Remotes.sendRequestExtract(): ()
+	requestExtract:FireServer()
+end
+
+function Remotes.getRequestLootState(): RemoteEvent
+	return requestLootState
+end
+
+function Remotes.sendRequestLootState(): ()
+	requestLootState:FireServer()
+end
+
+function Remotes.getLootStateUpdated(): RemoteEvent
+	return lootStateUpdated
+end
+
+function Remotes.publishLootState(player: Player, snapshot: Types.LootSnapshot): ()
+	lootStateUpdated:FireClient(player, snapshot)
+end
+
+function Remotes.publishLootStateToAll(snapshot: Types.LootSnapshot): ()
+	lootStateUpdated:FireAllClients(snapshot)
 end
 
 return Remotes

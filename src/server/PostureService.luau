@@ -5,12 +5,16 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+local LootConfig = require(Shared.LootConfig)
 local Remotes = require(Shared.Remotes)
 local StealthConfig = require(Shared.StealthConfig)
 local Types = require(Shared.Types)
 
+local LootService = require(script.Parent.LootService)
+
 type PostureRecord = {
-	posture: Types.MovementPosture,
+	requestedPosture: Types.MovementPosture,
+	effectivePosture: Types.MovementPosture,
 	character: Model?,
 	lastAppliedAt: number,
 	windowStart: number,
@@ -32,13 +36,15 @@ local heartbeatConnection: RBXScriptConnection? = nil
 local playerAddedConnection: RBXScriptConnection? = nil
 local playerRemovingConnection: RBXScriptConnection? = nil
 local characterConnections: { [Player]: RBXScriptConnection } = {}
+local loadChangedDisconnect: (() -> ())? = nil
 local reconcileAccumulator = 0
 
 local function getRecord(player: Player): PostureRecord
 	local record = records[player]
 	if record == nil then
 		record = {
-			posture = StealthConfig.POSTURES.WALK,
+			requestedPosture = StealthConfig.POSTURES.WALK,
+			effectivePosture = StealthConfig.POSTURES.WALK,
 			character = nil,
 			lastAppliedAt = -math.huge,
 			windowStart = -math.huge,
@@ -49,7 +55,7 @@ local function getRecord(player: Player): PostureRecord
 	return record
 end
 
-local function getSpeedForPosture(posture: Types.MovementPosture): number
+local function getBaseSpeedForPosture(posture: Types.MovementPosture): number
 	local speeds = StealthConfig.POSTURE.SPEEDS
 	if posture == StealthConfig.POSTURES.CROUCH then
 		return speeds.Crouch
@@ -57,6 +63,22 @@ local function getSpeedForPosture(posture: Types.MovementPosture): number
 		return speeds.Sprint
 	end
 	return speeds.Walk
+end
+
+local function getSpeedFactorForWeight(player: Player): number
+	local weight = LootService.getCarriedWeight(player)
+	local ratio = math.clamp(weight / LootConfig.CARRY.CAPACITY, 0, 1)
+	return 1 - ratio * LootConfig.CARRY.MAX_SPEED_PENALTY
+end
+
+local function resolveEffectiveState(player: Player, record: PostureRecord): (Types.MovementPosture, number)
+	local weight = LootService.getCarriedWeight(player)
+	local effective = record.requestedPosture
+	if effective == StealthConfig.POSTURES.SPRINT and weight > LootConfig.CARRY.SPRINT_WEIGHT_LIMIT then
+		effective = StealthConfig.POSTURES.WALK
+	end
+	local speed = getBaseSpeedForPosture(effective) * getSpeedFactorForWeight(player)
+	return effective, speed
 end
 
 local function resolveCharacter(record: PostureRecord, player: Player): (Model?, Humanoid?)
@@ -74,16 +96,31 @@ local function resolveCharacter(record: PostureRecord, player: Player): (Model?,
 
 	if record.character ~= character then
 		record.character = character
-		record.posture = StealthConfig.POSTURES.WALK
-		character:SetAttribute(StealthConfig.ATTRIBUTES.MOVEMENT_POSTURE, record.posture)
+		record.requestedPosture = StealthConfig.POSTURES.WALK
+		record.effectivePosture = StealthConfig.POSTURES.WALK
+		character:SetAttribute(StealthConfig.ATTRIBUTES.MOVEMENT_POSTURE, record.effectivePosture)
 	end
 
 	return character, humanoid
 end
 
-local function applyPosture(record: PostureRecord, character: Model, humanoid: Humanoid): ()
-	humanoid.WalkSpeed = getSpeedForPosture(record.posture)
-	character:SetAttribute(StealthConfig.ATTRIBUTES.MOVEMENT_POSTURE, record.posture)
+local function applyPosture(record: PostureRecord, player: Player, character: Model, humanoid: Humanoid): ()
+	local effective, speed = resolveEffectiveState(player, record)
+	record.effectivePosture = effective
+	humanoid.WalkSpeed = speed
+	character:SetAttribute(StealthConfig.ATTRIBUTES.MOVEMENT_POSTURE, effective)
+end
+
+local function refreshForPlayer(player: Player): ()
+	local record = records[player]
+	if record == nil then
+		return
+	end
+	local character, humanoid = resolveCharacter(record, player)
+	if character == nil or humanoid == nil or humanoid.Health <= 0 then
+		return
+	end
+	applyPosture(record, player, character, humanoid)
 end
 
 local function resetForCharacter(player: Player): ()
@@ -92,13 +129,14 @@ local function resetForCharacter(player: Player): ()
 		return
 	end
 
-	record.posture = StealthConfig.POSTURES.WALK
+	record.requestedPosture = StealthConfig.POSTURES.WALK
+	record.effectivePosture = StealthConfig.POSTURES.WALK
 	record.lastAppliedAt = -math.huge
 	record.windowStart = -math.huge
 	record.changesInWindow = 0
 
 	if player.Character ~= nil then
-		player.Character:SetAttribute(StealthConfig.ATTRIBUTES.MOVEMENT_POSTURE, record.posture)
+		player.Character:SetAttribute(StealthConfig.ATTRIBUTES.MOVEMENT_POSTURE, record.effectivePosture)
 	end
 end
 
@@ -158,8 +196,8 @@ local function handlePostureChanged(player: Player, requestedPosture: unknown): 
 
 	record.changesInWindow += 1
 	record.lastAppliedAt = now
-	record.posture = posture
-	applyPosture(record, character, humanoid)
+	record.requestedPosture = posture
+	applyPosture(record, player, character, humanoid)
 end
 
 local function reconcileAll(): ()
@@ -172,12 +210,13 @@ local function reconcileAll(): ()
 
 		local character, humanoid = resolveCharacter(record, player)
 		if character ~= nil and humanoid ~= nil and humanoid.Health > 0 then
-			local targetSpeed = getSpeedForPosture(record.posture)
+			local targetPosture, targetSpeed = resolveEffectiveState(player, record)
+			record.effectivePosture = targetPosture
 			if math.abs(humanoid.WalkSpeed - targetSpeed) > 0.05 then
 				humanoid.WalkSpeed = targetSpeed
 			end
-			if character:GetAttribute(StealthConfig.ATTRIBUTES.MOVEMENT_POSTURE) ~= record.posture then
-				character:SetAttribute(StealthConfig.ATTRIBUTES.MOVEMENT_POSTURE, record.posture)
+			if character:GetAttribute(StealthConfig.ATTRIBUTES.MOVEMENT_POSTURE) ~= targetPosture then
+				character:SetAttribute(StealthConfig.ATTRIBUTES.MOVEMENT_POSTURE, targetPosture)
 			end
 		end
 	end
@@ -188,7 +227,15 @@ function PostureService.getPosture(player: Player): Types.MovementPosture
 	if record == nil then
 		return StealthConfig.POSTURES.WALK
 	end
-	return record.posture
+	return record.effectivePosture
+end
+
+function PostureService.getWeightSpeedFactor(player: Player): number
+	return getSpeedFactorForWeight(player)
+end
+
+function PostureService.refreshForPlayer(player: Player): ()
+	refreshForPlayer(player)
 end
 
 function PostureService.start(): ()
@@ -202,6 +249,7 @@ function PostureService.start(): ()
 	postureChangedConnection = Remotes.getPostureChanged().OnServerEvent:Connect(handlePostureChanged)
 	playerAddedConnection = Players.PlayerAdded:Connect(attachPlayer)
 	playerRemovingConnection = Players.PlayerRemoving:Connect(detachPlayer)
+	loadChangedDisconnect = LootService.onLoadChanged(refreshForPlayer)
 
 	for _, player in ipairs(Players:GetPlayers()) do
 		attachPlayer(player)
@@ -238,6 +286,10 @@ function PostureService.stop(): ()
 	if playerRemovingConnection ~= nil then
 		playerRemovingConnection:Disconnect()
 		playerRemovingConnection = nil
+	end
+	if loadChangedDisconnect ~= nil then
+		loadChangedDisconnect()
+		loadChangedDisconnect = nil
 	end
 
 	for player, connection in pairs(characterConnections) do

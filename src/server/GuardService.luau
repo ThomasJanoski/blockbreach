@@ -23,6 +23,10 @@ type AlertedListener = {
 	callback: (string, Vector3) -> (),
 }
 
+type StateChangedListener = {
+	callback: (string, Types.GuardState) -> (),
+}
+
 export type GuardPublicState = {
 	model: Model,
 	guardId: string,
@@ -63,6 +67,7 @@ local GuardService = {}
 local guards: { [Model]: GuardRuntime } = {}
 local activeGuardIds: { [string]: Model } = {}
 local alertedListeners: { AlertedListener } = {}
+local stateChangedListeners: { StateChangedListener } = {}
 local started = false
 local detectionAccumulator = 0
 local tagAddedConnection: RBXScriptConnection? = nil
@@ -230,6 +235,15 @@ local function notifyAlerted(guardId: string, position: Vector3): ()
 		local ok, err = pcall(listener.callback, guardId, position)
 		if not ok then
 			warn("[GuardService] Alert listener failed: " .. tostring(err))
+		end
+	end
+end
+
+local function notifyStateChanged(guardId: string, state: Types.GuardState): ()
+	for _, listener in ipairs(stateChangedListeners) do
+		local ok, err = pcall(listener.callback, guardId, state)
+		if not ok then
+			warn("[GuardService] State listener failed: " .. tostring(err))
 		end
 	end
 end
@@ -517,6 +531,7 @@ local function updateGuardDetection(runtime: GuardRuntime, now: number, detectio
 			)
 		end
 
+		notifyStateChanged(runtime.guardId, newState)
 		if newState == "Alerted" then
 			notifyAlerted(runtime.guardId, runtime.brain.lastSeenPosition or runtime.root.Position)
 		end
@@ -781,6 +796,18 @@ function GuardService.onGuardAlerted(callback: (string, Vector3) -> ()): () -> (
 	end
 end
 
+function GuardService.onGuardStateChanged(callback: (string, Types.GuardState) -> ()): () -> ()
+	local listener: StateChangedListener = { callback = callback }
+	table.insert(stateChangedListeners, listener)
+
+	return function()
+		local index = table.find(stateChangedListeners, listener)
+		if index ~= nil then
+			table.remove(stateChangedListeners, index)
+		end
+	end
+end
+
 function GuardService.getGuardCount(): number
 	local count = 0
 	for _ in pairs(guards) do
@@ -853,6 +880,7 @@ function GuardService.stop(): ()
 	end
 
 	table.clear(alertedListeners)
+	table.clear(stateChangedListeners)
 	table.clear(activeGuardIds)
 end
 

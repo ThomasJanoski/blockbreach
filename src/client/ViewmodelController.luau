@@ -10,6 +10,7 @@ local Spring = require(Shared.Spring)
 
 local FirstPersonController = require(script.Parent.FirstPersonController)
 local InputController = require(script.Parent.InputController)
+local LootController = require(script.Parent.LootController)
 local WeaponFeedbackController = require(script.Parent.WeaponFeedbackController)
 
 local TEMPLATE_FOLDER_NAME = "Viewmodels"
@@ -44,6 +45,16 @@ local BOB_Y = 0.014
 local BOB_YAW = 0.012
 local BOB_ROLL = 0.018
 
+local LOAD_FREQUENCY = 4.5
+local LOAD_DAMPING = 1
+local LOAD_SWAY_GAIN = 0.45
+local LOAD_SWAY_LIMIT_GAIN = 0.3
+local LOAD_BOB_AMPLITUDE_GAIN = 0.55
+local LOAD_BOB_FREQUENCY_DROP = 0.12
+local LOAD_POSITION_OFFSET = Vector3.new(0.008, -0.03, 0.012)
+local LOAD_ROTATION_OFFSET = Vector3.new(math.rad(2.4), math.rad(0.6), math.rad(1.1))
+local ADS_LOAD_SCALE = 0.35
+
 local ViewmodelController = {}
 
 local started = false
@@ -62,6 +73,7 @@ local rotationSpring: Spring.Spring<Vector3> = Spring.new(Vector3.zero, SPRING_F
 local swayPositionSpring: Spring.Spring<Vector3> = Spring.new(Vector3.zero, SWAY_FREQUENCY, SWAY_DAMPING)
 local swayRotationSpring: Spring.Spring<Vector3> = Spring.new(Vector3.zero, SWAY_FREQUENCY, SWAY_DAMPING)
 local fovSpring: Spring.Spring<number> = Spring.new(BASE_FOV, FOV_FREQUENCY, FOV_DAMPING)
+local loadSpring: Spring.Spring<number> = Spring.new(0, LOAD_FREQUENCY, LOAD_DAMPING)
 
 local bobPhase = 0
 local previousLookVector: Vector3? = nil
@@ -106,6 +118,10 @@ local function onRenderStep(deltaTime: number): ()
 
 	local dt = math.clamp(deltaTime, 0, 0.1)
 
+	loadSpring.Target = LootController.getLoadRatio()
+	loadSpring:Step(dt)
+	local load = math.clamp(loadSpring.Value, 0, 1)
+
 	local adsActive = equipped and not tabletRaised and InputController.isDown("Ads")
 	local poseCFrame: CFrame
 	if tabletRaised then
@@ -131,24 +147,28 @@ local function onRenderStep(deltaTime: number): ()
 	end
 	previousLookVector = lookVector
 
+	local swayGain = 1 + LOAD_SWAY_GAIN * load
+	local swayLimit = 1 + LOAD_SWAY_LIMIT_GAIN * load
+	local positionLimit = SWAY_POSITION_LIMIT * swayLimit
+	local rotationLimit = SWAY_ROTATION_LIMIT * swayLimit
 	local swayPositionTarget = Vector3.new(
-		-lookDelta.X * SWAY_POSITION_GAIN,
-		-lookDelta.Y * SWAY_POSITION_GAIN,
+		-lookDelta.X * SWAY_POSITION_GAIN * swayGain,
+		-lookDelta.Y * SWAY_POSITION_GAIN * swayGain,
 		0
 	)
 	local swayRotationTarget = Vector3.new(
-		-lookDelta.Y * SWAY_ROTATION_GAIN,
-		lookDelta.X * SWAY_ROTATION_GAIN,
+		-lookDelta.Y * SWAY_ROTATION_GAIN * swayGain,
+		lookDelta.X * SWAY_ROTATION_GAIN * swayGain,
 		0
 	)
 	swayPositionSpring.Target = Vector3.new(
-		math.clamp(swayPositionTarget.X, -SWAY_POSITION_LIMIT, SWAY_POSITION_LIMIT),
-		math.clamp(swayPositionTarget.Y, -SWAY_POSITION_LIMIT, SWAY_POSITION_LIMIT),
+		math.clamp(swayPositionTarget.X, -positionLimit, positionLimit),
+		math.clamp(swayPositionTarget.Y, -positionLimit, positionLimit),
 		0
 	)
 	swayRotationSpring.Target = Vector3.new(
-		math.clamp(swayRotationTarget.X, -SWAY_ROTATION_LIMIT, SWAY_ROTATION_LIMIT),
-		math.clamp(swayRotationTarget.Y, -SWAY_ROTATION_LIMIT, SWAY_ROTATION_LIMIT),
+		math.clamp(swayRotationTarget.X, -rotationLimit, rotationLimit),
+		math.clamp(swayRotationTarget.Y, -rotationLimit, rotationLimit),
 		0
 	)
 	swayPositionSpring:Step(dt)
@@ -170,13 +190,14 @@ local function onRenderStep(deltaTime: number): ()
 	end
 
 	local speedRatio = math.clamp(horizontalSpeed / WALK_SPEED_REFERENCE, 0, 1.4)
+	local bobFrequency = BOB_FREQUENCY * (1 - LOAD_BOB_FREQUENCY_DROP * load)
 	if isGrounded and speedRatio > 0.05 then
-		bobPhase += dt * BOB_FREQUENCY * math.min(speedRatio, 1)
+		bobPhase += dt * bobFrequency * math.min(speedRatio, 1)
 	else
 		speedRatio = 0
 	end
 
-	local bobWeight = speedRatio
+	local bobWeight = speedRatio * (1 + LOAD_BOB_AMPLITUDE_GAIN * load)
 	if adsActive then
 		bobWeight *= 0.15
 	elseif tabletRaised or not equipped then
@@ -202,14 +223,20 @@ local function onRenderStep(deltaTime: number): ()
 
 	local posePosition, poseRotation = localCFrameToPositionAndEuler(poseCFrame)
 	local swayScale = if adsActive then 0.2 else 1
+	local poseLoad = if tabletRaised or not equipped
+		then 0
+		elseif adsActive then load * ADS_LOAD_SCALE
+		else load
 	local targetPosition = posePosition
 		+ swayPositionSpring.Value * swayScale
 		+ bobOffset
 		+ leanOffset
+		+ LOAD_POSITION_OFFSET * poseLoad
 	local targetRotation = poseRotation
 		+ swayRotationSpring.Value * swayScale
 		+ bobRotation
 		+ leanRotation
+		+ LOAD_ROTATION_OFFSET * poseLoad
 
 	targetPosition += WeaponFeedbackController.getViewmodelPositionOffset()
 	targetRotation += WeaponFeedbackController.getViewmodelRotationOffset()
@@ -298,6 +325,7 @@ function ViewmodelController.start(): ()
 	swayPositionSpring:SnapTo(Vector3.zero)
 	swayRotationSpring:SnapTo(Vector3.zero)
 	fovSpring:SnapTo(BASE_FOV)
+	loadSpring:SnapTo(LootController.getLoadRatio())
 	previousLookVector = camera.CFrame.LookVector
 	bobPhase = 0
 	equipped = true
@@ -379,6 +407,7 @@ function ViewmodelController.stop(): ()
 	muzzleAttachment = nil
 	previousLookVector = nil
 	table.clear(equippedListeners)
+	loadSpring:SnapTo(0)
 	WeaponFeedbackController.unbindViewmodel()
 	if currentRig ~= nil then
 		currentRig:Destroy()

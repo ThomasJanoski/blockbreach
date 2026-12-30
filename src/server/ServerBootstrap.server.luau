@@ -1,6 +1,7 @@
 --!strict
 
 local GuardService = require(script.Parent.GuardService)
+local LootService = require(script.Parent.LootService)
 local MissionService = require(script.Parent.MissionService)
 local NoiseService = require(script.Parent.NoiseService)
 local PlayerHealthService = require(script.Parent.PlayerHealthService)
@@ -23,6 +24,7 @@ PowerBreakerService.start()
 SecurityCameraService.start(function(breakerId: string): boolean
 	return not PowerBreakerService.isBreakerDisabled(breakerId)
 end)
+LootService.start()
 SecurityStateService.start()
 MissionService.start()
 

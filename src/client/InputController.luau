@@ -46,18 +46,22 @@ local ACTION_DEFINITIONS: { ActionDefinition } = {
 		name = "ToggleTablet",
 		keyCodes = { Enum.KeyCode.Tab, Enum.KeyCode.T },
 	},
+	{
+		name = "DropLoot",
+		keyCodes = { Enum.KeyCode.G },
+	},
 }
 
-local TAKEDOWN_ACTION: ActionDefinition = {
-	name = "Takedown",
+local INTERACT_ACTION: ActionDefinition = {
+	name = "Interact",
 	keyCodes = { Enum.KeyCode.F },
 }
 
 local started = false
 local ownsContext = false
-local ownsTakedownContext = false
+local ownsInteractContext = false
 local context: InputContext? = nil
-local takedownContext: InputContext? = nil
+local interactContext: InputContext? = nil
 local actions: { [string]: InputAction } = {}
 
 local function ensureInputsFolder(): Folder
@@ -88,15 +92,15 @@ local function ensureContext(): (InputContext, boolean)
 	return newContext, true
 end
 
-local function ensureTakedownContext(): (InputContext, boolean)
+local function ensureInteractContext(): (InputContext, boolean)
 	local inputsFolder = ensureInputsFolder()
-	local existing = inputsFolder:FindFirstChild("TakedownContext")
+	local existing = inputsFolder:FindFirstChild("InteractionContext")
 	if existing ~= nil and existing:IsA("InputContext") then
 		return existing, false
 	end
 
 	local newContext = Instance.new("InputContext")
-	newContext.Name = "TakedownContext"
+	newContext.Name = "InteractionContext"
 	newContext.Enabled = true
 	newContext.Priority = 2000
 	newContext.Sink = false
@@ -150,19 +154,19 @@ function InputController.start(): ()
 	targetContext.Priority = 2000
 	targetContext.Sink = true
 
-	local targetTakedownContext, takedownCreated = ensureTakedownContext()
-	takedownContext = targetTakedownContext
-	ownsTakedownContext = takedownCreated
-	targetTakedownContext.Enabled = true
-	targetTakedownContext.Priority = 2000
-	-- F must stay available to the breaker ProximityPrompt. Takedown listens passively.
-	targetTakedownContext.Sink = false
+	local targetInteractContext, interactCreated = ensureInteractContext()
+	interactContext = targetInteractContext
+	ownsInteractContext = interactCreated
+	targetInteractContext.Enabled = true
+	targetInteractContext.Priority = 2000
+	-- F must stay available to the PowerBreaker ProximityPrompt. The unified interaction router listens passively.
+	targetInteractContext.Sink = false
 
 	table.clear(actions)
 	for _, definition in ipairs(ACTION_DEFINITIONS) do
 		actions[definition.name] = ensureAction(targetContext, definition)
 	end
-	actions[TAKEDOWN_ACTION.name] = ensureAction(targetTakedownContext, TAKEDOWN_ACTION)
+	actions[INTERACT_ACTION.name] = ensureAction(targetInteractContext, INTERACT_ACTION)
 
 	started = true
 end
@@ -194,13 +198,13 @@ function InputController.stop(): ()
 	if ownsContext and context ~= nil then
 		context:Destroy()
 	end
-	if ownsTakedownContext and takedownContext ~= nil then
-		takedownContext:Destroy()
+	if ownsInteractContext and interactContext ~= nil then
+		interactContext:Destroy()
 	end
 	context = nil
-	takedownContext = nil
+	interactContext = nil
 	ownsContext = false
-	ownsTakedownContext = false
+	ownsInteractContext = false
 end
 
 return InputController
