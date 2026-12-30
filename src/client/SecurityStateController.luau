@@ -25,7 +25,11 @@ local previousCameraStates: { [string]: Types.CameraState } = {}
 local lastCameraBeepAt = -math.huge
 
 local function isValidCameraState(value: any): boolean
-	return value == "Idle" or value == "Suspicious" or value == "Alerted" or value == "Disabled"
+	return value == "Idle"
+		or value == "Suspicious"
+		or value == "Alerted"
+		or value == "Disabled"
+		or value == "Hacked"
 end
 
 local function normalizeSnapshot(raw: any): Types.SecuritySnapshot?
@@ -49,12 +53,21 @@ local function normalizeSnapshot(raw: any): Types.SecuritySnapshot?
 			if typeof(item.breakerId) == "string" and item.breakerId ~= "" then
 				breakerId = item.breakerId
 			end
+			local hackedUntil: number? = nil
+			if typeof(item.hackedUntil) == "number"
+				and item.hackedUntil == item.hackedUntil
+				and item.hackedUntil ~= math.huge
+				and item.hackedUntil ~= -math.huge
+			then
+				hackedUntil = item.hackedUntil
+			end
 			table.insert(cameras, {
 				cameraId = item.cameraId :: string,
 				label = item.label :: string,
 				breakerId = breakerId,
 				state = item.state :: Types.CameraState,
 				isPowered = item.isPowered :: boolean,
+				hackedUntil = hackedUntil,
 			})
 		end
 	end
@@ -91,6 +104,8 @@ end
 function SecurityStateController.getCameraStatus(camera: Types.SecurityCameraSnapshot): Types.SecurityCameraStatus
 	if not camera.isPowered or camera.state == "Disabled" then
 		return "OFFLINE"
+	elseif camera.state == "Hacked" then
+		return "HACKED"
 	elseif camera.state == "Suspicious" then
 		return "SUSPICIOUS"
 	elseif camera.state == "Alerted" then
@@ -139,9 +154,13 @@ function SecurityStateController.start(): ()
 			return
 		end
 		local shouldBeep = false
+		local shouldHackPulse = false
 		if hasReceivedSnapshot then
 			for _, camera in ipairs(normalized.cameras) do
 				local previous = previousCameraStates[camera.cameraId]
+				if camera.state == "Hacked" and previous ~= "Hacked" then
+					shouldHackPulse = true
+				end
 				if
 					camera.isPowered
 					and (camera.state == "Suspicious" or camera.state == "Alerted")
@@ -159,9 +178,13 @@ function SecurityStateController.start(): ()
 
 		hasReceivedSnapshot = true
 		snapshot = normalized
-		if shouldBeep and (os.clock() - lastCameraBeepAt) >= 0.25 then
+		if (shouldBeep or shouldHackPulse) and (os.clock() - lastCameraBeepAt) >= 0.25 then
 			lastCameraBeepAt = os.clock()
-			SoundHelper.play("CameraBeep", { volume = 0.55 })
+			if shouldHackPulse then
+				SoundHelper.play("CameraBeep", { volume = 0.45, playbackSpeed = 1.35 })
+			else
+				SoundHelper.play("CameraBeep", { volume = 0.55 })
+			end
 		end
 		emitChanged()
 	end)

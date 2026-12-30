@@ -4,6 +4,7 @@ local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local SecurityConfig = require(Shared.SecurityConfig)
@@ -28,6 +29,8 @@ type CameraRuntime = {
 	isPowered: boolean,
 	state: Types.CameraState,
 	elapsed: number,
+	hackedUntil: number?,
+	hackStartedAt: number?,
 	connections: { RBXScriptConnection },
 }
 
@@ -144,12 +147,19 @@ local function setCameraState(runtime: CameraRuntime, newState: Types.CameraStat
 	notifyStateChanged(runtime.cameraId, newState)
 end
 
+local function clearHackState(runtime: CameraRuntime): ()
+	runtime.hackedUntil = nil
+	runtime.hackStartedAt = nil
+	runtime.model:SetAttribute(SecurityConfig.ATTRIBUTES.HACKED_UNTIL, nil)
+end
+
 local function disableCameraRuntime(runtime: CameraRuntime): ()
 	if not runtime.isPowered then
 		return
 	end
 
 	runtime.isPowered = false
+	clearHackState(runtime)
 	setCameraState(runtime, SecurityConfig.CAMERA_STATES.DISABLED)
 	SuspicionService.clearCamera(runtime.cameraId)
 end
@@ -227,6 +237,8 @@ local function registerCamera(instance: Instance): ()
 		isPowered = isPowered,
 		state = initialState,
 		elapsed = 0,
+		hackedUntil = nil,
+		hackStartedAt = nil,
 		connections = {},
 	}
 
@@ -258,34 +270,49 @@ local function step(deltaTime: number): ()
 	end
 
 	local now = os.clock()
+	local serverNow = Workspace:GetServerTimeNow()
 	local players = if shouldDetect then Players:GetPlayers() else nil
 
 	for _, runtime in pairs(cameras) do
 		if runtime.isPowered then
-			runtime.elapsed += dt
+			if runtime.state == SecurityConfig.CAMERA_STATES.HACKED then
+				local hackedUntil = runtime.hackedUntil
+				if hackedUntil == nil or serverNow >= hackedUntil then
+					clearHackState(runtime)
+					setCameraState(runtime, SecurityConfig.CAMERA_STATES.IDLE)
+				else
+					local hackStartedAt = runtime.hackStartedAt or (hackedUntil - SecurityConfig.HACK.CAMERA_DURATION)
+					local blinkIndex = math.floor(
+						math.max(0, serverNow - hackStartedAt) / SecurityConfig.HACK.LED_BLINK_INTERVAL
+					)
+					runtime.led.Transparency = if blinkIndex % 2 == 0 then 0 else 0.8
+				end
+			else
+				runtime.elapsed += dt
 
-			local phase = (math.pi * 2 * runtime.elapsed) / runtime.settings.sweepPeriod
-			local yaw = math.rad(runtime.settings.sweepAngle) * math.sin(phase)
-			local targetPivot = runtime.basePivot * CFrame.Angles(0, yaw, 0)
-			runtime.head:PivotTo(targetPivot)
+				local phase = (math.pi * 2 * runtime.elapsed) / runtime.settings.sweepPeriod
+				local yaw = math.rad(runtime.settings.sweepAngle) * math.sin(phase)
+				local targetPivot = runtime.basePivot * CFrame.Angles(0, yaw, 0)
+				runtime.head:PivotTo(targetPivot)
 
-			if shouldDetect and players ~= nil then
-				local view: CameraDetection.DetectionView = {
-					model = runtime.model,
-					head = runtime.head,
-					lens = runtime.lens,
-					pivot = targetPivot,
-					settings = runtime.settings,
-				}
+				if shouldDetect and players ~= nil then
+					local view: CameraDetection.DetectionView = {
+						model = runtime.model,
+						head = runtime.head,
+						lens = runtime.lens,
+						pivot = targetPivot,
+						settings = runtime.settings,
+					}
 
-				local visiblePlayers = CameraDetection.findVisiblePlayers(view, players)
-				local newState = SuspicionService.reportCameraVisibility(
-					runtime.cameraId,
-					visiblePlayers,
-					now,
-					detectionDelta
-				)
-				setCameraState(runtime, newState)
+					local visiblePlayers = CameraDetection.findVisiblePlayers(view, players)
+					local newState = SuspicionService.reportCameraVisibility(
+						runtime.cameraId,
+						visiblePlayers,
+						now,
+						detectionDelta
+					)
+					setCameraState(runtime, newState)
+				end
 			end
 		end
 	end
@@ -319,12 +346,68 @@ function SecurityCameraService.resetForRound(): ()
 	for _, runtime in pairs(cameras) do
 		runtime.isPowered = true
 		runtime.elapsed = 0
+		clearHackState(runtime)
 		runtime.head:PivotTo(runtime.basePivot)
 		setCameraState(runtime, SecurityConfig.CAMERA_STATES.IDLE)
 		applyLedVisual(runtime.led, SecurityConfig.CAMERA_STATES.IDLE)
 		SuspicionService.clearCamera(runtime.cameraId)
 	end
 	SuspicionService.flush()
+end
+
+function SecurityCameraService.tryHackCamera(
+	player: Player,
+	requestedCameraId: string,
+	maxRange: number
+): string?
+	if requestedCameraId == "" then
+		return nil
+	end
+
+	local character = player.Character
+	if character == nil or not character:IsA("Model") then
+		return nil
+	end
+
+	local root = character:FindFirstChild("HumanoidRootPart")
+	if root == nil or not root:IsA("BasePart") then
+		return nil
+	end
+
+	local origin = root.Position
+	local target: CameraRuntime? = nil
+	for _, runtime in pairs(cameras) do
+		if runtime.cameraId == requestedCameraId then
+			target = runtime
+			break
+		end
+	end
+
+	if target == nil then
+		return nil
+	end
+
+	local isAvailable = target.isPowered
+		and target.state ~= SecurityConfig.CAMERA_STATES.DISABLED
+		and target.state ~= SecurityConfig.CAMERA_STATES.HACKED
+		and target.hackedUntil == nil
+	if not isAvailable then
+		return nil
+	end
+
+	local distance = (origin - target.head:GetPivot().Position).Magnitude
+	if distance > maxRange then
+		return nil
+	end
+
+	local now = Workspace:GetServerTimeNow()
+	target.hackedUntil = now + SecurityConfig.HACK.CAMERA_DURATION
+	target.hackStartedAt = now
+	target.model:SetAttribute(SecurityConfig.ATTRIBUTES.HACKED_UNTIL, target.hackedUntil)
+	SuspicionService.clearCamera(target.cameraId)
+	SuspicionService.flush()
+	setCameraState(target, SecurityConfig.CAMERA_STATES.HACKED)
+	return target.cameraId
 end
 
 function SecurityCameraService.getSnapshots(): { Types.SecurityCameraSnapshot }
@@ -337,6 +420,9 @@ function SecurityCameraService.getSnapshots(): { Types.SecurityCameraSnapshot }
 			breakerId = runtime.breakerId,
 			state = runtime.state,
 			isPowered = runtime.isPowered,
+			hackedUntil = if runtime.state == SecurityConfig.CAMERA_STATES.HACKED
+				then runtime.hackedUntil
+				else nil,
 		})
 	end
 

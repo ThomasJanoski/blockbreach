@@ -26,6 +26,8 @@ local REQUEST_EXTRACT_NAME = "RequestExtract"
 local REQUEST_LOOT_STATE_NAME = "RequestLootState"
 local LOOT_STATE_UPDATED_NAME = "LootStateUpdated"
 local STEALTH_STATUS_UPDATED_NAME = "StealthStatusUpdated"
+local REQUEST_HACK_CAMERA_NAME = "RequestHackCamera"
+local HACK_COOLDOWN_UPDATED_NAME = "HackCooldownUpdated"
 
 local Remotes = {}
 
@@ -91,6 +93,8 @@ local requestExtract: RemoteEvent
 local requestLootState: RemoteEvent
 local lootStateUpdated: RemoteEvent
 local stealthStatusUpdated: RemoteEvent
+local requestHackCamera: RemoteEvent
+local hackCooldownUpdated: RemoteEvent
 
 if RunService:IsServer() then
 	local folder = getOrCreateFolder()
@@ -114,6 +118,8 @@ if RunService:IsServer() then
 	requestLootState = getOrCreateEvent(folder, REQUEST_LOOT_STATE_NAME)
 	lootStateUpdated = getOrCreateEvent(folder, LOOT_STATE_UPDATED_NAME)
 	stealthStatusUpdated = getOrCreateEvent(folder, STEALTH_STATUS_UPDATED_NAME)
+	requestHackCamera = getOrCreateEvent(folder, REQUEST_HACK_CAMERA_NAME)
+	hackCooldownUpdated = getOrCreateEvent(folder, HACK_COOLDOWN_UPDATED_NAME)
 else
 	local folder = waitForFolder()
 	suspicionUpdated = waitForEvent(folder, SUSPICION_UPDATED_NAME)
@@ -136,6 +142,8 @@ else
 	requestLootState = waitForEvent(folder, REQUEST_LOOT_STATE_NAME)
 	lootStateUpdated = waitForEvent(folder, LOOT_STATE_UPDATED_NAME)
 	stealthStatusUpdated = waitForEvent(folder, STEALTH_STATUS_UPDATED_NAME)
+	requestHackCamera = waitForEvent(folder, REQUEST_HACK_CAMERA_NAME)
+	hackCooldownUpdated = waitForEvent(folder, HACK_COOLDOWN_UPDATED_NAME)
 end
 
 function Remotes.getSuspicionUpdated(): RemoteEvent
@@ -308,6 +316,26 @@ end
 
 function Remotes.publishStealthStatusTo(player: Player, compromised: boolean): ()
 	stealthStatusUpdated:FireClient(player, compromised)
+end
+
+function Remotes.getRequestHackCamera(): RemoteEvent
+	return requestHackCamera
+end
+
+function Remotes.sendRequestHackCamera(cameraId: string?): ()
+	requestHackCamera:FireServer(cameraId)
+end
+
+function Remotes.getHackCooldownUpdated(): RemoteEvent
+	return hackCooldownUpdated
+end
+
+function Remotes.publishHackCooldownTo(player: Player, readyAt: number): ()
+	hackCooldownUpdated:FireClient(player, readyAt)
+end
+
+function Remotes.publishHackCooldownToAll(readyAt: number): ()
+	hackCooldownUpdated:FireAllClients(readyAt)
 end
 
 return Remotes

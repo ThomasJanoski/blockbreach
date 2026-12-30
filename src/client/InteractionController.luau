@@ -184,7 +184,7 @@ local function selectCandidate(player: Player): Candidate?
 
 	local guardId = TakedownController.findCandidate(player)
 	if guardId ~= nil then
-		return { kind = "Takedown", pickup = nil, guardId = nil }
+		return { kind = "Takedown", pickup = nil, guardId = guardId }
 	end
 	return nil
 end

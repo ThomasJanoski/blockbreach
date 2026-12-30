@@ -16,9 +16,12 @@ local COLORS = UiTheme.COLORS
 local STATUS_COLORS = UiTheme.STATUS_COLORS
 
 local BEAM_WIDTH = 0.045
+local SELECTED_BEAM_WIDTH = BEAM_WIDTH * 2.6
 local BASE_BEAM_TRANSPARENCY = 0.45
+local SELECTED_BEAM_TRANSPARENCY = 0.12
 local DIM_BEAM_TRANSPARENCY = 0.85
 local PULSE_SIZE = Vector3.new(0.055, 0.055, 0.11)
+local SELECTED_PULSE_SIZE = Vector3.new(0.085, 0.085, 0.17)
 local PULSES_PER_CONNECTION = 3
 local PULSE_SPEED = 3.2
 local MIN_SEGMENT_LENGTH = 0.1
@@ -49,6 +52,7 @@ local active = false
 local flowTime = 0
 local topologyDirty = false
 local snapshotDirty = false
+local selectedCameraId: string? = nil
 local overlayFolder: Folder? = nil
 local flowRoot: Part? = nil
 local connections: { FlowConnection } = {}
@@ -247,27 +251,45 @@ local function refreshVisuals(snapshot: Types.SecuritySnapshot): ()
 	for _, connection in ipairs(connections) do
 		local camera = cameraById[connection.cameraId]
 		local breakerDisabled = breakerDisabledById[connection.breakerId] == true
+		local isHighlighted = active and selectedCameraId ~= nil and connection.cameraId == selectedCameraId
 
 		if camera == nil then
 			connection.isPowered = false
 			connection.color = COLORS.TextSecondary
+			connection.beam.Width0 = BEAM_WIDTH
+			connection.beam.Width1 = BEAM_WIDTH
 			connection.beam.Color = ColorSequence.new(COLORS.TextSecondary)
 			connection.beam.Transparency = NumberSequence.new(DIM_BEAM_TRANSPARENCY)
 			for _, pulse in ipairs(connection.pulses) do
+				pulse.Size = PULSE_SIZE
 				pulse.Transparency = 1
 			end
 		else
 			local status = SecurityStateController.getCameraStatus(camera)
 			local powered = not breakerDisabled and status ~= "OFFLINE"
-			local color = if powered then (STATUS_COLORS[status] or COLORS.TextSecondary) else COLORS.TextSecondary
+			-- Hacked cameras stay powered for the flow overlay and pulse in cyan (#00D4FF)
+			-- until the server snapshot returns them to Idle.
+			local color = if status == "HACKED"
+				then STATUS_COLORS.HACKED
+				elseif powered then (STATUS_COLORS[status] or COLORS.TextSecondary)
+				else COLORS.TextSecondary
+
+			local beamWidth = if isHighlighted then SELECTED_BEAM_WIDTH else BEAM_WIDTH
+			local beamTransparency = if not powered
+				then DIM_BEAM_TRANSPARENCY
+				elseif isHighlighted then SELECTED_BEAM_TRANSPARENCY
+				else BASE_BEAM_TRANSPARENCY
 
 			connection.isPowered = powered
 			connection.color = color
+			connection.beam.Width0 = beamWidth
+			connection.beam.Width1 = beamWidth
 			connection.beam.Color = ColorSequence.new(color)
-			connection.beam.Transparency = NumberSequence.new(if powered then BASE_BEAM_TRANSPARENCY else DIM_BEAM_TRANSPARENCY)
+			connection.beam.Transparency = NumberSequence.new(beamTransparency)
 			for _, pulse in ipairs(connection.pulses) do
+				pulse.Size = if isHighlighted then SELECTED_PULSE_SIZE else PULSE_SIZE
 				pulse.Color = color
-				pulse.Transparency = if powered then 0.05 else 1
+				pulse.Transparency = if powered then (if isHighlighted then 0 else 0.05) else 1
 			end
 		end
 	end
@@ -361,6 +383,16 @@ function EnergyFlowController.setActive(shouldBeActive: boolean): ()
 	end
 end
 
+function EnergyFlowController.setSelectedCamera(cameraId: string?): ()
+	if selectedCameraId == cameraId then
+		return
+	end
+	selectedCameraId = cameraId
+	if started and active then
+		refreshVisuals(SecurityStateController.getSnapshot())
+	end
+end
+
 function EnergyFlowController.isActive(): boolean
 	return active
 end
@@ -375,6 +407,7 @@ function EnergyFlowController.start(): ()
 	flowTime = 0
 	topologyDirty = false
 	snapshotDirty = false
+	selectedCameraId = nil
 	currentSignature = nil
 
 	unsubscribeSnapshot = SecurityStateController.onChanged(function()
@@ -410,6 +443,7 @@ function EnergyFlowController.stop(): ()
 
 	started = false
 	active = false
+	selectedCameraId = nil
 
 	if renderConnection ~= nil then
 		renderConnection:Disconnect()

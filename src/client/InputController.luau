@@ -54,6 +54,18 @@ local ACTION_DEFINITIONS: { ActionDefinition } = {
 		name = "InspectWeapon",
 		keyCodes = { Enum.KeyCode.Y },
 	},
+	{
+		name = "HackCamera",
+		keyCodes = { Enum.KeyCode.H },
+	},
+	{
+		name = "PrevCamera",
+		keyCodes = { Enum.KeyCode.LeftBracket },
+	},
+	{
+		name = "NextCamera",
+		keyCodes = { Enum.KeyCode.RightBracket },
+	},
 }
 
 local INTERACT_ACTION: ActionDefinition = {

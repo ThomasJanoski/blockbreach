@@ -9,6 +9,7 @@ local SecurityConfig = {
 	ATTRIBUTES = {
 		BREAKER_ID = "BreakerId",
 		CAMERA_STATE = "CameraState",
+		HACKED_UNTIL = "HackedUntil",
 		SWEEP_ANGLE = "SweepAngle",
 		SWEEP_PERIOD = "SweepPeriod",
 		VIEW_DISTANCE = "ViewDistance",
@@ -21,6 +22,15 @@ local SecurityConfig = {
 		SUSPICIOUS = "Suspicious",
 		ALERTED = "Alerted",
 		DISABLED = "Disabled",
+		HACKED = "Hacked",
+	},
+
+	HACK = {
+		CAMERA_DURATION = 10,
+		PLAYER_COOLDOWN = 18,
+		MAX_RANGE = 45,
+		LED_BLINK_INTERVAL = 0.35,
+		KEY_CODE = Enum.KeyCode.H,
 	},
 
 	SUSPICION_STATES = {
@@ -48,6 +58,11 @@ local SecurityConfig = {
 		Disabled = {
 			color = Color3.fromRGB(25, 28, 32),
 			material = Enum.Material.SmoothPlastic,
+			transparency = 0,
+		},
+		Hacked = {
+			color = Color3.fromRGB(0, 212, 255),
+			material = Enum.Material.Neon,
 			transparency = 0,
 		},
 	},

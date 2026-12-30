@@ -21,6 +21,7 @@ local UiTheme = {
 		SUSPICIOUS = Color3.fromRGB(255, 176, 32),
 		ALERTED = Color3.fromRGB(255, 59, 92),
 		OFFLINE = Color3.fromRGB(143, 163, 184),
+		HACKED = Color3.fromRGB(0, 212, 255),
 	},
 }
 

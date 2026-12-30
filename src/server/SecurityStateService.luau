@@ -4,12 +4,14 @@ local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Remotes = require(Shared.Remotes)
 local SecurityConfig = require(Shared.SecurityConfig)
 local Types = require(Shared.Types)
 
+local PlayerHealthService = require(script.Parent.PlayerHealthService)
 local SecurityCameraService = require(script.Parent.SecurityCameraService)
 local PowerBreakerService = require(script.Parent.PowerBreakerService)
 
@@ -30,10 +32,12 @@ local lastSnapshot: Types.SecuritySnapshot = {
 
 local heartbeatConnection: RBXScriptConnection? = nil
 local requestConnection: RBXScriptConnection? = nil
+local requestHackConnection: RBXScriptConnection? = nil
 local playerRemovingConnection: RBXScriptConnection? = nil
 local tagConnections: { RBXScriptConnection } = {}
 local watchedConnections: { [Instance]: { RBXScriptConnection } } = {}
 local lastRequestAt: { [Player]: number } = {}
+local hackCooldownUntil: { [Player]: number } = {}
 
 local function isTracked(instance: Instance): boolean
 	return CollectionService:HasTag(instance, SecurityConfig.TAGS.SECURITY_CAMERA)
@@ -67,6 +71,7 @@ local function watchInstance(instance: Instance): ()
 	for _, attributeName in ipairs({
 		SecurityConfig.ATTRIBUTES.BREAKER_ID,
 		SecurityConfig.ATTRIBUTES.CAMERA_STATE,
+		SecurityConfig.ATTRIBUTES.HACKED_UNTIL,
 		SecurityConfig.ATTRIBUTES.IS_DISABLED,
 	}) do
 		table.insert(connections, instance:GetAttributeChangedSignal(attributeName):Connect(markDirty))
@@ -95,6 +100,7 @@ end
 
 local function handlePlayerRemoving(player: Player): ()
 	lastRequestAt[player] = nil
+	hackCooldownUntil[player] = nil
 end
 
 local function buildSnapshot(): Types.SecuritySnapshot
@@ -138,6 +144,51 @@ local function handleRequestSecurityState(player: Player): ()
 	Remotes.publishSecurityStateTo(player, lastSnapshot)
 end
 
+local function handleRequestHackCamera(player: Player, requestedCameraId: any): ()
+	if not started then
+		return
+	end
+	if not PlayerHealthService.isAlive(player) or PlayerHealthService.getState(player) ~= "Active" then
+		return
+	end
+
+	if
+		typeof(requestedCameraId) ~= "string"
+		or requestedCameraId == ""
+		or #requestedCameraId > 128
+	then
+		return
+	end
+
+	local now = Workspace:GetServerTimeNow()
+	local readyAt = hackCooldownUntil[player]
+	if readyAt ~= nil and now < readyAt then
+		Remotes.publishHackCooldownTo(player, readyAt)
+		return
+	end
+
+	local cameraId = SecurityCameraService.tryHackCamera(
+		player,
+		requestedCameraId,
+		SecurityConfig.HACK.MAX_RANGE
+	)
+	if cameraId == nil then
+		return
+	end
+
+	local cooldownReadyAt = now + SecurityConfig.HACK.PLAYER_COOLDOWN
+	hackCooldownUntil[player] = cooldownReadyAt
+	Remotes.publishHackCooldownTo(player, cooldownReadyAt)
+	markDirty()
+end
+
+function SecurityStateService.resetForRound(): ()
+	table.clear(hackCooldownUntil)
+	if started then
+		Remotes.publishHackCooldownToAll(0)
+	end
+end
+
 function SecurityStateService.start(): ()
 	if started then
 		return
@@ -176,6 +227,11 @@ function SecurityStateService.start(): ()
 	requestConnection = Remotes.getRequestSecurityState().OnServerEvent:Connect(function(player: Player)
 		handleRequestSecurityState(player)
 	end)
+	requestHackConnection = Remotes.getRequestHackCamera().OnServerEvent:Connect(
+		function(player: Player, requestedCameraId: any)
+			handleRequestHackCamera(player, requestedCameraId)
+		end
+	)
 
 	playerRemovingConnection = Players.PlayerRemoving:Connect(handlePlayerRemoving)
 
@@ -200,6 +256,10 @@ function SecurityStateService.stop(): ()
 		requestConnection:Disconnect()
 		requestConnection = nil
 	end
+	if requestHackConnection ~= nil then
+		requestHackConnection:Disconnect()
+		requestHackConnection = nil
+	end
 	if playerRemovingConnection ~= nil then
 		playerRemovingConnection:Disconnect()
 		playerRemovingConnection = nil
@@ -215,6 +275,7 @@ function SecurityStateService.stop(): ()
 	end
 	table.clear(watchedConnections)
 	table.clear(lastRequestAt)
+	table.clear(hackCooldownUntil)
 end
 
 function SecurityStateService.refresh(): ()

@@ -1,8 +1,8 @@
 --!strict
 
-export type CameraState = "Idle" | "Suspicious" | "Alerted" | "Disabled"
+export type CameraState = "Idle" | "Suspicious" | "Alerted" | "Disabled" | "Hacked"
 export type SuspicionState = "Hidden" | "Suspicious" | "Alerted"
-export type SecurityCameraStatus = "ONLINE" | "SUSPICIOUS" | "ALERTED" | "OFFLINE"
+export type SecurityCameraStatus = "ONLINE" | "SUSPICIOUS" | "ALERTED" | "OFFLINE" | "HACKED"
 export type MovementPosture = "Crouch" | "Walk" | "Sprint"
 export type NoiseKind = "Movement" | "Gunshot"
 export type NoiseLevel = MovementPosture | "Gunshot"
@@ -41,6 +41,7 @@ export type SecurityCameraSnapshot = {
 	breakerId: string?,
 	state: CameraState,
 	isPowered: boolean,
+	hackedUntil: number?,
 }
 
 export type PowerBreakerSnapshot = {

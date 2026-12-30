@@ -118,6 +118,7 @@ local function resetRoomForRound(): ()
 	LootService.resetForRound()
 	SuspicionService.resetAll()
 	InteractionGate.resetForRound()
+	SecurityStateService.resetForRound()
 	stealthCompromised = false
 	compromisedSource = ""
 	Remotes.publishStealthStatusToAll(false)
