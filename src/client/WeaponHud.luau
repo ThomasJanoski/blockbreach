@@ -1,11 +1,13 @@
 --!strict
 
-local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+local CombatConfig = require(Shared.CombatConfig)
 local Types = require(Shared.Types)
 local UiTheme = require(Shared.UiTheme)
+
+local HudLayout = require(script.Parent.HudLayout)
 
 export type WeaponHudHandle = {
 	setVisible: (visible: boolean) -> (),
@@ -14,6 +16,7 @@ export type WeaponHudHandle = {
 }
 
 local COLORS = UiTheme.COLORS
+local RELOAD_TIME = CombatConfig.WEAPON.RELOAD_TIME
 local WeaponHud = {}
 
 local function configureText(label: TextLabel, maxTextSize: number, minTextSize: number): ()
@@ -29,107 +32,86 @@ local function configureText(label: TextLabel, maxTextSize: number, minTextSize:
 end
 
 function WeaponHud.create(): WeaponHudHandle
-	local playerGui = Players.LocalPlayer:WaitForChild("PlayerGui") :: PlayerGui
+	local slot = HudLayout.getSlot("BottomRight")
 
-	local gui = Instance.new("ScreenGui")
-	gui.Name = "WeaponHud"
-	gui.ResetOnSpawn = false
-	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-	gui.DisplayOrder = 2
-	gui.Enabled = false
-	gui.Parent = playerGui
-
-	local panel = Instance.new("Frame")
-	panel.Name = "AmmoPanel"
-	panel.AnchorPoint = Vector2.new(1, 1)
-	panel.Position = UDim2.fromScale(0.97, 0.955)
-	panel.Size = UDim2.fromScale(0.17, 0.095)
-	panel.BackgroundColor3 = COLORS.Background
-	panel.BackgroundTransparency = UiTheme.BACKGROUND_TRANSPARENCY
-	panel.BorderSizePixel = 0
-	panel.Parent = gui
-
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, 6)
-	corner.Parent = panel
-
-	local stroke = Instance.new("UIStroke")
-	stroke.Color = COLORS.Border
-	stroke.Thickness = 1.5
-	stroke.Transparency = 0.1
-	stroke.Parent = panel
-
-	local padding = Instance.new("UIPadding")
-	padding.PaddingLeft = UDim.new(0.07, 0)
-	padding.PaddingRight = UDim.new(0.07, 0)
-	padding.PaddingTop = UDim.new(0.09, 0)
-	padding.PaddingBottom = UDim.new(0.09, 0)
-	padding.Parent = panel
-
-	local weaponLabel = Instance.new("TextLabel")
-	weaponLabel.Name = "WeaponLabel"
-	weaponLabel.Position = UDim2.fromScale(0, 0.02)
-	weaponLabel.Size = UDim2.fromScale(1, 0.24)
-	weaponLabel.Text = "PLACEHOLDER CARBINE"
-	weaponLabel.TextColor3 = COLORS.TextSecondary
-	weaponLabel.TextXAlignment = Enum.TextXAlignment.Left
-	weaponLabel.TextYAlignment = Enum.TextYAlignment.Center
-	weaponLabel.Parent = panel
-	configureText(weaponLabel, 13, 8)
+	local root = Instance.new("Frame")
+	root.Name = "WeaponBlock"
+	root.LayoutOrder = 2
+	root.Size = UDim2.new(1, 0, 0, 64)
+	root.BackgroundTransparency = 1
+	root.BorderSizePixel = 0
+	root.Visible = false
+	root.Parent = slot
 
 	local ammoLabel = Instance.new("TextLabel")
 	ammoLabel.Name = "AmmoLabel"
-	ammoLabel.Position = UDim2.fromScale(0, 0.26)
-	ammoLabel.Size = UDim2.fromScale(0.7, 0.46)
+	ammoLabel.Position = UDim2.fromScale(0, 0)
+	ammoLabel.Size = UDim2.new(1, 0, 1, -9)
 	ammoLabel.Text = "30 / 90"
 	ammoLabel.TextColor3 = COLORS.TextPrimary
-	ammoLabel.TextXAlignment = Enum.TextXAlignment.Left
-	ammoLabel.TextYAlignment = Enum.TextYAlignment.Center
-	ammoLabel.Parent = panel
-	configureText(ammoLabel, 34, 14)
+	ammoLabel.TextXAlignment = Enum.TextXAlignment.Right
+	ammoLabel.TextYAlignment = Enum.TextYAlignment.Bottom
+	ammoLabel.Parent = root
+	configureText(ammoLabel, 44, 16)
 
-	local statusLabel = Instance.new("TextLabel")
-	statusLabel.Name = "StatusLabel"
-	statusLabel.Position = UDim2.fromScale(0, 0.74)
-	statusLabel.Size = UDim2.fromScale(1, 0.24)
-	statusLabel.Text = "READY"
-	statusLabel.TextColor3 = COLORS.TextSecondary
-	statusLabel.TextXAlignment = Enum.TextXAlignment.Left
-	statusLabel.TextYAlignment = Enum.TextYAlignment.Center
-	statusLabel.Parent = panel
-	configureText(statusLabel, 13, 7)
+	local track = Instance.new("Frame")
+	track.Name = "ReloadTrack"
+	track.AnchorPoint = Vector2.new(0, 1)
+	track.Position = UDim2.new(0, 0, 1, -2)
+	track.Size = UDim2.new(1, 0, 0, 3)
+	track.BackgroundColor3 = COLORS.Panel
+	track.BackgroundTransparency = 0.3
+	track.BorderSizePixel = 0
+	track.Parent = root
+
+	local trackCorner = Instance.new("UICorner")
+	trackCorner.CornerRadius = UDim.new(0, 2)
+	trackCorner.Parent = track
+
+	local fill = Instance.new("Frame")
+	fill.Name = "ReloadFill"
+	fill.Size = UDim2.fromScale(0, 1)
+	fill.BackgroundColor3 = COLORS.Suspicious
+	fill.BackgroundTransparency = 0
+	fill.BorderSizePixel = 0
+	fill.Parent = track
+
+	local fillCorner = Instance.new("UICorner")
+	fillCorner.CornerRadius = UDim.new(0, 2)
+	fillCorner.Parent = fill
 
 	local handle: WeaponHudHandle = {
 		setVisible = function(visible: boolean)
-			if gui.Parent == nil then
-				return
+			if root.Parent ~= nil then
+				root.Visible = visible
 			end
-			gui.Enabled = visible
 		end,
 		update = function(state: Types.WeaponState, reloadRemaining: number)
-			if gui.Parent == nil then
+			if root.Parent == nil then
 				return
 			end
 			ammoLabel.Text = string.format("%d / %d", state.ammoInMagazine, state.ammoReserve)
 			local lowAmmo = math.max(1, math.floor(state.magazineSize * 0.2))
 
 			if state.isReloading then
-				ammoLabel.TextColor3 = COLORS.TextSecondary
-				statusLabel.TextColor3 = COLORS.Suspicious
-				statusLabel.Text = string.format("RELOADING // %.1fs", math.max(0, reloadRemaining))
-			elseif state.ammoInMagazine <= lowAmmo then
-				ammoLabel.TextColor3 = COLORS.Danger
-				statusLabel.TextColor3 = COLORS.Danger
-				statusLabel.Text = if state.ammoInMagazine == 0 then "EMPTY // R TO RELOAD" else "LOW AMMO // R TO RELOAD"
+				local progress = 1 - math.clamp(reloadRemaining / math.max(RELOAD_TIME, 0.001), 0, 1)
+				fill.Size = UDim2.fromScale(progress, 1)
+				fill.BackgroundTransparency = 0
+				fill.BackgroundColor3 = COLORS.Suspicious
+				ammoLabel.TextColor3 = COLORS.Suspicious
 			else
-				ammoLabel.TextColor3 = COLORS.TextPrimary
-				statusLabel.TextColor3 = COLORS.TextSecondary
-				statusLabel.Text = if state.ammoInMagazine < state.magazineSize then "READY // R TO RELOAD" else "READY"
+				fill.Size = UDim2.fromScale(0, 1)
+				fill.BackgroundTransparency = 1
+				if state.ammoInMagazine <= lowAmmo then
+					ammoLabel.TextColor3 = COLORS.Danger
+				else
+					ammoLabel.TextColor3 = COLORS.TextPrimary
+				end
 			end
 		end,
 		destroy = function()
-			if gui.Parent ~= nil then
-				gui:Destroy()
+			if root.Parent ~= nil then
+				root:Destroy()
 			end
 		end,
 	}

@@ -11,6 +11,7 @@ local Spring = require(Shared.Spring)
 local FirstPersonController = require(script.Parent.FirstPersonController)
 local InputController = require(script.Parent.InputController)
 local LootController = require(script.Parent.LootController)
+local SoundHelper = require(script.Parent.SoundHelper)
 local WeaponFeedbackController = require(script.Parent.WeaponFeedbackController)
 
 local TEMPLATE_FOLDER_NAME = "Viewmodels"
@@ -76,6 +77,7 @@ local fovSpring: Spring.Spring<number> = Spring.new(BASE_FOV, FOV_FREQUENCY, FOV
 local loadSpring: Spring.Spring<number> = Spring.new(0, LOAD_FREQUENCY, LOAD_DAMPING)
 
 local bobPhase = 0
+local lastStepIndex = 0
 local previousLookVector: Vector3? = nil
 local toggleWeaponConnection: RBXScriptConnection? = nil
 
@@ -197,6 +199,17 @@ local function onRenderStep(deltaTime: number): ()
 		speedRatio = 0
 	end
 
+	if isGrounded and speedRatio > 0.05 then
+		local stepIndex = math.floor(bobPhase / math.pi)
+		if stepIndex ~= lastStepIndex then
+			lastStepIndex = stepIndex
+			SoundHelper.play("Footstep", {
+				volume = 0.48,
+				playbackSpeed = 0.94 + math.min(speedRatio, 1.3) * 0.1,
+			})
+		end
+	end
+
 	local bobWeight = speedRatio * (1 + LOAD_BOB_AMPLITUDE_GAIN * load)
 	if adsActive then
 		bobWeight *= 0.15
@@ -238,16 +251,14 @@ local function onRenderStep(deltaTime: number): ()
 		+ leanRotation
 		+ LOAD_ROTATION_OFFSET * poseLoad
 
-	targetPosition += WeaponFeedbackController.getViewmodelPositionOffset()
-	targetRotation += WeaponFeedbackController.getViewmodelRotationOffset()
-
 	positionSpring.Target = targetPosition
 	rotationSpring.Target = targetRotation
 	positionSpring:Step(dt)
 	rotationSpring:Step(dt)
 
-	local localCFrame = CFrame.new(positionSpring.Value)
+	local poseCFrame = CFrame.new(positionSpring.Value)
 		* CFrame.Angles(rotationSpring.Value.X, rotationSpring.Value.Y, rotationSpring.Value.Z)
+	local localCFrame = poseCFrame * WeaponFeedbackController.getViewmodelRecoilCFrame()
 	local finalRigCFrame = camera.CFrame * localCFrame
 	currentRig:PivotTo(finalRigCFrame)
 
@@ -264,7 +275,7 @@ local function onRenderStep(deltaTime: number): ()
 
 	fovSpring.Target = if adsActive then ADS_FOV else BASE_FOV
 	fovSpring:Step(dt)
-	camera.FieldOfView = math.clamp(fovSpring.Value, 1, 120)
+	camera.FieldOfView = math.clamp(fovSpring.Value + WeaponFeedbackController.getFovKickOffset(), 1, 120)
 end
 
 function ViewmodelController.start(): ()
@@ -328,6 +339,7 @@ function ViewmodelController.start(): ()
 	loadSpring:SnapTo(LootController.getLoadRatio())
 	previousLookVector = camera.CFrame.LookVector
 	bobPhase = 0
+	lastStepIndex = 0
 	equipped = true
 	tabletRaised = false
 
@@ -406,6 +418,7 @@ function ViewmodelController.stop(): ()
 	slideRestOffset = CFrame.identity
 	muzzleAttachment = nil
 	previousLookVector = nil
+	lastStepIndex = 0
 	table.clear(equippedListeners)
 	loadSpring:SnapTo(0)
 	WeaponFeedbackController.unbindViewmodel()

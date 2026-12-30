@@ -1,6 +1,7 @@
 --!strict
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local StealthConfig = require(Shared.StealthConfig)
@@ -11,16 +12,20 @@ export type GuardRig = {
 	humanoid: Humanoid,
 	root: BasePart,
 	head: BasePart?,
+	animator: Animator?,
 	neckJoint: Instance?,
 	waistJoint: Instance?,
-	neckBaseC0: CFrame?,
-	waistBaseC0: CFrame?,
-	neckBaseTransform: CFrame?,
-	waistBaseTransform: CFrame?,
 	currentYaw: number,
 	currentPitch: number,
+	neckOffset: CFrame,
+	waistOffset: CFrame,
+	appliedNeckOffset: CFrame,
+	appliedWaistOffset: CFrame,
+	offsetApplied: boolean,
 	facingAttachment: Attachment?,
 	facingConstraint: AlignOrientation?,
+	preAnimationConnection: RBXScriptConnection?,
+	preSimulationConnection: RBXScriptConnection?,
 }
 
 local GuardRig = {}
@@ -33,16 +38,57 @@ local function flatUnit(vector: Vector3): Vector3?
 	return flat.Unit
 end
 
-local function cacheJoint(joint: Instance?): (CFrame?, CFrame?)
-	if joint == nil then
-		return nil, nil
+local function isSupportedJoint(joint: Instance?): boolean
+	return joint ~= nil and (joint:IsA("AnimationConstraint") or joint:IsA("Motor6D"))
+end
+
+local function applyOffset(joint: Instance?, offset: CFrame): CFrame
+	if joint == nil or joint.Parent == nil then
+		return CFrame.identity
 	end
-	if joint:IsA("Motor6D") then
-		return joint.C0, nil
-	elseif joint:IsA("AnimationConstraint") then
-		return nil, joint.Transform
+	if joint:IsA("AnimationConstraint") then
+		joint.Transform = offset * joint.Transform
+		return offset
+	elseif joint:IsA("Motor6D") then
+		joint.Transform = offset * joint.Transform
+		return offset
 	end
-	return nil, nil
+	return CFrame.identity
+end
+
+local function removeAppliedOffset(joint: Instance?, appliedOffset: CFrame): ()
+	if joint == nil or joint.Parent == nil then
+		return
+	end
+	if joint:IsA("AnimationConstraint") then
+		joint.Transform = appliedOffset:Inverse() * joint.Transform
+	elseif joint:IsA("Motor6D") then
+		joint.Transform = appliedOffset:Inverse() * joint.Transform
+	end
+end
+
+local function onPreSimulation(rig: GuardRig): ()
+	local animator = rig.animator
+	if animator ~= nil and animator.EvaluationThrottled then
+		rig.offsetApplied = false
+		rig.appliedNeckOffset = CFrame.identity
+		rig.appliedWaistOffset = CFrame.identity
+		return
+	end
+
+	local appliedAny = false
+	local neckApplied = applyOffset(rig.neckJoint, rig.neckOffset)
+	if neckApplied ~= CFrame.identity or (rig.neckJoint ~= nil and rig.neckJoint.Parent ~= nil and isSupportedJoint(rig.neckJoint)) then
+		appliedAny = true
+	end
+	local waistApplied = applyOffset(rig.waistJoint, rig.waistOffset)
+	if waistApplied ~= CFrame.identity or (rig.waistJoint ~= nil and rig.waistJoint.Parent ~= nil and isSupportedJoint(rig.waistJoint)) then
+		appliedAny = true
+	end
+
+	rig.appliedNeckOffset = neckApplied
+	rig.appliedWaistOffset = waistApplied
+	rig.offsetApplied = appliedAny
 end
 
 function GuardRig.new(model: Model): GuardRig?
@@ -55,18 +101,16 @@ function GuardRig.new(model: Model): GuardRig?
 
 	local headInstance = model:FindFirstChild("Head")
 	local head = if headInstance ~= nil and headInstance:IsA("BasePart") then headInstance else nil
+	local animator = humanoid:FindFirstChildOfClass("Animator")
 
 	local neckJoint = model:FindFirstChild("Neck", true)
-	if neckJoint ~= nil and not neckJoint:IsA("Motor6D") and not neckJoint:IsA("AnimationConstraint") then
+	if not isSupportedJoint(neckJoint) then
 		neckJoint = nil
 	end
 	local waistJoint = model:FindFirstChild("Waist", true)
-	if waistJoint ~= nil and not waistJoint:IsA("Motor6D") and not waistJoint:IsA("AnimationConstraint") then
+	if not isSupportedJoint(waistJoint) then
 		waistJoint = nil
 	end
-
-	local neckBaseC0, neckBaseTransform = cacheJoint(neckJoint)
-	local waistBaseC0, waistBaseTransform = cacheJoint(waistJoint)
 
 	local attachment = Instance.new("Attachment")
 	attachment.Name = "GuardFacingAttachment"
@@ -85,38 +129,37 @@ function GuardRig.new(model: Model): GuardRig?
 
 	humanoid.AutoRotate = true
 
-	return {
+	local rig: GuardRig = {
 		model = model,
 		humanoid = humanoid,
 		root = root,
 		head = head,
+		animator = animator,
 		neckJoint = neckJoint,
 		waistJoint = waistJoint,
-		neckBaseC0 = neckBaseC0,
-		waistBaseC0 = waistBaseC0,
-		neckBaseTransform = neckBaseTransform,
-		waistBaseTransform = waistBaseTransform,
 		currentYaw = 0,
 		currentPitch = 0,
+		neckOffset = CFrame.identity,
+		waistOffset = CFrame.identity,
+		appliedNeckOffset = CFrame.identity,
+		appliedWaistOffset = CFrame.identity,
+		offsetApplied = false,
 		facingAttachment = attachment,
 		facingConstraint = align,
+		preAnimationConnection = nil,
+		preSimulationConnection = nil,
 	}
-end
 
-local function applyJointRotation(
-	joint: Instance?,
-	baseC0: CFrame?,
-	baseTransform: CFrame?,
-	rotation: CFrame
-): ()
-	if joint == nil or joint.Parent == nil then
-		return
-	end
-	if joint:IsA("Motor6D") and baseC0 ~= nil then
-		joint.C0 = rotation * baseC0
-	elseif joint:IsA("AnimationConstraint") and baseTransform ~= nil then
-		joint.Transform = rotation * baseTransform
-	end
+	rig.preAnimationConnection = RunService.PreAnimation:Connect(function()
+		rig.offsetApplied = false
+		rig.appliedNeckOffset = CFrame.identity
+		rig.appliedWaistOffset = CFrame.identity
+	end)
+	rig.preSimulationConnection = RunService.PreSimulation:Connect(function()
+		onPreSimulation(rig)
+	end)
+
+	return rig
 end
 
 function GuardRig.getTotalYawOffset(rig: GuardRig): number
@@ -165,18 +208,8 @@ function GuardRig.update(rig: GuardRig, deltaTime: number, intent: Types.GuardIn
 	local waistPitch = totalPitch * cfg.WAIST_PITCH_SHARE
 	local neckPitch = totalPitch - waistPitch
 
-	applyJointRotation(
-		rig.neckJoint,
-		rig.neckBaseC0,
-		rig.neckBaseTransform,
-		CFrame.Angles(neckPitch, neckYaw, 0)
-	)
-	applyJointRotation(
-		rig.waistJoint,
-		rig.waistBaseC0,
-		rig.waistBaseTransform,
-		CFrame.Angles(waistPitch, waistYaw, 0)
-	)
+	rig.neckOffset = CFrame.Angles(neckPitch, neckYaw, 0)
+	rig.waistOffset = CFrame.Angles(waistPitch, waistYaw, 0)
 
 	local isWalking = intent.moveTarget ~= nil and intent.walkSpeed > 0.01
 	local keepFacingTarget = intent.strafeDirection ~= nil and intent.walkSpeed > 0.01
@@ -216,15 +249,26 @@ function GuardRig.update(rig: GuardRig, deltaTime: number, intent: Types.GuardIn
 end
 
 function GuardRig.destroy(rig: GuardRig): ()
-	applyJointRotation(rig.neckJoint, rig.neckBaseC0, nil, CFrame.identity)
-	applyJointRotation(rig.waistJoint, rig.waistBaseC0, nil, CFrame.identity)
+	if rig.preAnimationConnection ~= nil then
+		rig.preAnimationConnection:Disconnect()
+		rig.preAnimationConnection = nil
+	end
+	if rig.preSimulationConnection ~= nil then
+		rig.preSimulationConnection:Disconnect()
+		rig.preSimulationConnection = nil
+	end
 
-	if rig.neckJoint ~= nil and rig.neckJoint:IsA("AnimationConstraint") and rig.neckBaseTransform ~= nil then
-		rig.neckJoint.Transform = rig.neckBaseTransform
+	if rig.offsetApplied then
+		removeAppliedOffset(rig.neckJoint, rig.appliedNeckOffset)
+		removeAppliedOffset(rig.waistJoint, rig.appliedWaistOffset)
 	end
-	if rig.waistJoint ~= nil and rig.waistJoint:IsA("AnimationConstraint") and rig.waistBaseTransform ~= nil then
-		rig.waistJoint.Transform = rig.waistBaseTransform
-	end
+	rig.neckOffset = CFrame.identity
+	rig.waistOffset = CFrame.identity
+	rig.appliedNeckOffset = CFrame.identity
+	rig.appliedWaistOffset = CFrame.identity
+	rig.offsetApplied = false
+	rig.neckJoint = nil
+	rig.waistJoint = nil
 
 	if rig.humanoid.Parent ~= nil then
 		rig.humanoid.AutoRotate = true

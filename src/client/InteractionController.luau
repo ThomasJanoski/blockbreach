@@ -15,6 +15,8 @@ local UiTheme = require(Shared.UiTheme)
 local InputController = require(script.Parent.InputController)
 local LootController = require(script.Parent.LootController)
 local MissionController = require(script.Parent.MissionController)
+local RadialPrompt = require(script.Parent.RadialPrompt)
+local SoundHelper = require(script.Parent.SoundHelper)
 local TabletController = require(script.Parent.TabletController)
 local TakedownController = require(script.Parent.TakedownController)
 
@@ -28,6 +30,7 @@ type Candidate = {
 local COLORS = UiTheme.COLORS
 local SCAN_INTERVAL = 0.1
 local DROP_CLIENT_COOLDOWN = 0.25
+local BREAKER_DECAY_RATE = 6
 
 local InteractionController = {}
 
@@ -44,15 +47,15 @@ local holdSent = false
 local holdStartedAt = 0
 local holdProgress = 0
 
+local activeBreakerPrompt: ProximityPrompt? = nil
+local breakerConnections: { RBXScriptConnection } = {}
+local breakerHoldActive = false
+local breakerHoldStartedAt = 0
+local breakerDisplayProgress = 0
+local breakerSoundPlayed = false
+
 local screenGui: ScreenGui? = nil
-local promptPanel: Frame? = nil
-local promptStroke: UIStroke? = nil
-local keycap: Frame? = nil
-local keycapStroke: UIStroke? = nil
-local keyLabel: TextLabel? = nil
-local actionLabel: TextLabel? = nil
-local holdBarTrack: Frame? = nil
-local holdBarFill: Frame? = nil
+local radialPrompt: RadialPrompt.RadialPromptHandle? = nil
 
 local heartbeatConnection: RBXScriptConnection? = nil
 local interactPressedConnection: RBXScriptConnection? = nil
@@ -75,25 +78,6 @@ local function formatWeight(value: number): string
 	return string.format("%.0fKG", value)
 end
 
-local function configureText(label: TextLabel, maxTextSize: number, minTextSize: number): ()
-	label.Font = UiTheme.FONT
-	label.TextScaled = true
-	label.BackgroundTransparency = 1
-	label.BorderSizePixel = 0
-
-	local constraint = Instance.new("UITextSizeConstraint")
-	constraint.MaxTextSize = maxTextSize
-	constraint.MinTextSize = minTextSize
-	constraint.Parent = label
-end
-
-local function addCorner(parent: Instance, radius: number): UICorner
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, radius)
-	corner.Parent = parent
-	return corner
-end
-
 local function buildUi(): ()
 	local player = Players.LocalPlayer
 	local playerGui = player:WaitForChild("PlayerGui") :: PlayerGui
@@ -106,105 +90,7 @@ local function buildUi(): ()
 	gui.Parent = playerGui
 	screenGui = gui
 
-	local panel = Instance.new("Frame")
-	panel.Name = "InteractionPrompt"
-	panel.AnchorPoint = Vector2.new(0.5, 0.5)
-	panel.Position = UDim2.fromScale(0.5, 0.63)
-	panel.Size = UDim2.fromScale(0.4, 0.058)
-	panel.BackgroundColor3 = COLORS.Background
-	panel.BackgroundTransparency = UiTheme.BACKGROUND_TRANSPARENCY
-	panel.BorderSizePixel = 0
-	panel.Visible = false
-	panel.Parent = gui
-	promptPanel = panel
-	addCorner(panel, 6)
-
-	local stroke = Instance.new("UIStroke")
-	stroke.Color = COLORS.Safe
-	stroke.Thickness = 1.5
-	stroke.Transparency = 0.1
-	stroke.Parent = panel
-	promptStroke = stroke
-
-	local padding = Instance.new("UIPadding")
-	padding.PaddingLeft = UDim.new(0.035, 0)
-	padding.PaddingRight = UDim.new(0.035, 0)
-	padding.PaddingTop = UDim.new(0.13, 0)
-	padding.PaddingBottom = UDim.new(0.13, 0)
-	padding.Parent = panel
-
-	local layout = Instance.new("UIListLayout")
-	layout.FillDirection = Enum.FillDirection.Horizontal
-	layout.VerticalAlignment = Enum.VerticalAlignment.Center
-	layout.SortOrder = Enum.SortOrder.LayoutOrder
-	layout.Padding = UDim.new(0, 10)
-	layout.Parent = panel
-
-	local keycapFrame = Instance.new("Frame")
-	keycapFrame.Name = "Keycap"
-	keycapFrame.LayoutOrder = 1
-	keycapFrame.Size = UDim2.fromScale(0.065, 0.78)
-	keycapFrame.BackgroundColor3 = COLORS.Panel
-	keycapFrame.BackgroundTransparency = 0.05
-	keycapFrame.BorderSizePixel = 0
-	keycapFrame.Parent = panel
-	keycap = keycapFrame
-	addCorner(keycapFrame, 4)
-
-	local keyStroke = Instance.new("UIStroke")
-	keyStroke.Color = COLORS.Safe
-	keyStroke.Thickness = 1.5
-	keyStroke.Transparency = 0.05
-	keyStroke.Parent = keycapFrame
-	keycapStroke = keyStroke
-
-	local keyAspect = Instance.new("UIAspectRatioConstraint")
-	keyAspect.AspectRatio = 1
-	keyAspect.Parent = keycapFrame
-
-	local keyText = Instance.new("TextLabel")
-	keyText.Name = "KeyLabel"
-	keyText.Size = UDim2.fromScale(1, 1)
-	keyText.Text = "F"
-	keyText.TextColor3 = COLORS.Safe
-	keyText.TextXAlignment = Enum.TextXAlignment.Center
-	keyText.TextYAlignment = Enum.TextYAlignment.Center
-	keyText.Parent = keycapFrame
-	configureText(keyText, 18, 9)
-	keyLabel = keyText
-
-	local label = Instance.new("TextLabel")
-	label.Name = "ActionLabel"
-	label.LayoutOrder = 2
-	label.Size = UDim2.fromScale(0.9, 0.78)
-	label.Text = ""
-	label.TextColor3 = COLORS.Safe
-	label.TextXAlignment = Enum.TextXAlignment.Left
-	label.TextYAlignment = Enum.TextYAlignment.Center
-	label.Parent = panel
-	configureText(label, 18, 8)
-	actionLabel = label
-
-	local barTrack = Instance.new("Frame")
-	barTrack.Name = "HoldBarTrack"
-	barTrack.AnchorPoint = Vector2.new(0.5, 0)
-	barTrack.Position = UDim2.fromScale(0.5, 0.665)
-	barTrack.Size = UDim2.fromScale(0.4, 0.007)
-	barTrack.BackgroundColor3 = COLORS.Panel
-	barTrack.BorderSizePixel = 0
-	barTrack.Visible = false
-	barTrack.Parent = gui
-	holdBarTrack = barTrack
-	addCorner(barTrack, 3)
-
-	local barFill = Instance.new("Frame")
-	barFill.Name = "HoldBarFill"
-	barFill.Size = UDim2.fromScale(0, 1)
-	barFill.BackgroundColor3 = COLORS.Safe
-	barFill.BorderSizePixel = 0
-	barFill.Parent = barTrack
-	holdBarFill = barFill
-	addCorner(barFill, 3)
+	radialPrompt = RadialPrompt.create(gui)
 end
 
 local function isPowerBreakerPrompt(prompt: ProximityPrompt): boolean
@@ -218,6 +104,24 @@ local function isPowerBreakerPrompt(prompt: ProximityPrompt): boolean
 	return false
 end
 
+local function clearBreakerConnections(): ()
+	for _, connection in ipairs(breakerConnections) do
+		connection:Disconnect()
+	end
+	table.clear(breakerConnections)
+end
+
+local function clearActiveBreakerPrompt(prompt: ProximityPrompt?): ()
+	if prompt ~= nil and activeBreakerPrompt ~= prompt then
+		return
+	end
+	clearBreakerConnections()
+	activeBreakerPrompt = nil
+	breakerHoldActive = false
+	breakerDisplayProgress = 0
+	breakerSoundPlayed = false
+end
+
 local function hasActiveBreakerPrompt(): boolean
 	local stale: { ProximityPrompt } = {}
 	for prompt in pairs(activeBreakerPrompts) do
@@ -227,18 +131,24 @@ local function hasActiveBreakerPrompt(): boolean
 	end
 	for _, prompt in ipairs(stale) do
 		activeBreakerPrompts[prompt] = nil
+		if prompt == activeBreakerPrompt then
+			clearActiveBreakerPrompt(prompt)
+		end
 	end
 	return next(activeBreakerPrompts) ~= nil
 end
 
-local function onPromptShown(prompt: ProximityPrompt, _inputType: any): ()
-	if isPowerBreakerPrompt(prompt) then
-		activeBreakerPrompts[prompt] = true
+local function getActiveBreakerPrompt(): ProximityPrompt?
+	local prompt = activeBreakerPrompt
+	if prompt == nil then
+		return nil
 	end
-end
-
-local function onPromptHidden(prompt: ProximityPrompt): ()
-	activeBreakerPrompts[prompt] = nil
+	if prompt.Parent == nil or not prompt.Enabled then
+		activeBreakerPrompts[prompt] = nil
+		clearActiveBreakerPrompt(prompt)
+		return nil
+	end
+	return prompt
 end
 
 local function isBlocked(): boolean
@@ -249,10 +159,6 @@ local function cancelHold(): ()
 	holdActive = false
 	holdSent = false
 	holdProgress = 0
-	local track = holdBarTrack
-	if track ~= nil and track.Parent ~= nil then
-		track.Visible = false
-	end
 end
 
 local function selectCandidate(player: Player): Candidate?
@@ -278,71 +184,68 @@ local function selectCandidate(player: Player): Candidate?
 
 	local guardId = TakedownController.findCandidate(player)
 	if guardId ~= nil then
-		return { kind = "Takedown", pickup = nil, guardId = guardId }
+		return { kind = "Takedown", pickup = nil, guardId = nil }
 	end
 	return nil
 end
 
-local function applyAccent(color: Color3): ()
-	if promptStroke ~= nil then
-		promptStroke.Color = color
-	end
-	if keycapStroke ~= nil then
-		keycapStroke.Color = color
-	end
-	if keyLabel ~= nil then
-		keyLabel.TextColor3 = color
-	end
-	if actionLabel ~= nil then
-		actionLabel.TextColor3 = color
-	end
-	if holdBarFill ~= nil then
-		holdBarFill.BackgroundColor3 = color
-	end
-end
-
 local function renderPrompt(): ()
-	local panel = promptPanel
-	local label = actionLabel
-	local key = keyLabel
-	local track = holdBarTrack
-	if panel == nil or label == nil or key == nil then
+	local radial = radialPrompt
+	if radial == nil then
+		return
+	end
+
+	if isBlocked() then
+		radial.setVisible(false)
+		return
+	end
+
+	local breaker = getActiveBreakerPrompt()
+	if breaker ~= nil then
+		local keyName = breaker.KeyboardKeyCode.Name
+		if keyName == "" or keyName == "Unknown" then
+			keyName = "F"
+		end
+		local actionText = if breaker.ActionText ~= "" then string.upper(breaker.ActionText) else "INTERACT"
+		if breaker.ObjectText ~= "" then
+			actionText ..= " " .. string.upper(breaker.ObjectText)
+		end
+		radial.setKey(keyName)
+		radial.setAction(actionText)
+		radial.setAccent(COLORS.Safe)
+		radial.setProgress(breakerDisplayProgress)
+		radial.setVisible(true)
 		return
 	end
 
 	local candidate = currentCandidate
-	if candidate == nil or candidate.kind == "Breaker" or isBlocked() then
-		panel.Visible = false
-		if track ~= nil then
-			track.Visible = false
-		end
+	if candidate == nil or candidate.kind == "Breaker" then
+		radial.setVisible(false)
 		return
 	end
 
 	local accent = COLORS.Safe
-	key.Text = "F"
+	local keyText = "F"
+	local actionText = ""
+	local progress = 0
+
 	if candidate.kind == "Extract" then
 		local awaitingRelease = not holdActive and InputController.isDown("Interact")
 		if holdActive then
-			label.Text = "HOLD F  //  EXTRACTING..."
+			actionText = "EXTRACTING LOOT"
+			progress = holdProgress
 		elseif awaitingRelease then
-			label.Text = "RELEASE F  //  THEN HOLD TO EXTRACT"
+			actionText = "RELEASE F  //  THEN HOLD TO EXTRACT"
 		else
-			label.Text = "HOLD F  //  EXTRACT LOOT"
-		end
-		if track ~= nil then
-			track.Visible = holdActive
+			actionText = "HOLD F  //  EXTRACT LOOT"
 		end
 	elseif candidate.kind == "Deposit" then
-		label.Text = "TAP F  //  DEPOSIT " .. formatMoney(LootController.getSnapshot().carriedValue)
-		if track ~= nil then
-			track.Visible = false
-		end
+		actionText = "TAP F  //  DEPOSIT " .. formatMoney(LootController.getSnapshot().carriedValue)
 	elseif candidate.kind == "Pickup" then
 		local pickup = candidate.pickup
 		if pickup ~= nil then
 			if pickup.affordable then
-				label.Text = string.format(
+				actionText = string.format(
 					"TAKE %s  //  %s  //  %s",
 					string.upper(pickup.lootName),
 					formatWeight(pickup.lootWeight),
@@ -350,24 +253,109 @@ local function renderPrompt(): ()
 				)
 			else
 				accent = COLORS.Danger
-				label.Text = string.format(
-					"TOO HEAVY  //  %s  //  G: DROP ITEM",
-					string.upper(pickup.lootName)
-				)
+				actionText = string.format("TOO HEAVY  //  %s  //  G: DROP ITEM", string.upper(pickup.lootName))
 			end
 		end
-		if track ~= nil then
-			track.Visible = false
-		end
 	elseif candidate.kind == "Takedown" then
-		label.Text = "SILENT TAKEDOWN"
-		if track ~= nil then
-			track.Visible = false
+		actionText = "SILENT TAKEDOWN"
+	end
+
+	radial.setKey(keyText)
+	radial.setAction(actionText)
+	radial.setAccent(accent)
+	radial.setProgress(progress)
+	radial.setVisible(true)
+end
+
+local function setActiveBreakerPrompt(prompt: ProximityPrompt): ()
+	if activeBreakerPrompt == prompt then
+		return
+	end
+	clearBreakerConnections()
+	activeBreakerPrompt = prompt
+	breakerHoldActive = false
+	breakerDisplayProgress = 0
+	breakerSoundPlayed = false
+
+	table.insert(
+		breakerConnections,
+		prompt.PromptButtonHoldBegan:Connect(function()
+			if activeBreakerPrompt ~= prompt then
+				return
+			end
+			breakerHoldActive = true
+			breakerHoldStartedAt = os.clock()
+			breakerSoundPlayed = false
+		end)
+	)
+	table.insert(
+		breakerConnections,
+		prompt.PromptButtonHoldEnded:Connect(function()
+			if activeBreakerPrompt ~= prompt then
+				return
+			end
+			breakerHoldActive = false
+		end)
+	)
+	table.insert(
+		breakerConnections,
+		prompt.Triggered:Connect(function(_player: Player)
+			if activeBreakerPrompt ~= prompt then
+				return
+			end
+			breakerHoldActive = false
+			if not breakerSoundPlayed then
+				breakerSoundPlayed = true
+				SoundHelper.play("PowerBreaker", { volume = 0.7 })
+			end
+		end)
+	)
+end
+
+local function onPromptShown(prompt: ProximityPrompt, _inputType: any): ()
+	if isPowerBreakerPrompt(prompt) then
+		activeBreakerPrompts[prompt] = true
+		setActiveBreakerPrompt(prompt)
+		renderPrompt()
+	end
+end
+
+local function onPromptHidden(prompt: ProximityPrompt): ()
+	activeBreakerPrompts[prompt] = nil
+	if activeBreakerPrompt == prompt then
+		clearActiveBreakerPrompt(prompt)
+		renderPrompt()
+	end
+end
+
+local function updateBreakerPrompt(deltaTime: number): ()
+	local prompt = getActiveBreakerPrompt()
+	if prompt == nil then
+		return
+	end
+	if isBlocked() then
+		breakerHoldActive = false
+	end
+
+	if breakerHoldActive then
+		local duration = math.max(prompt.HoldDuration, 0.01)
+		local progress = math.clamp((os.clock() - breakerHoldStartedAt) / duration, 0, 1)
+		breakerDisplayProgress = progress
+		if progress >= 1 and not breakerSoundPlayed then
+			breakerSoundPlayed = true
+			SoundHelper.play("PowerBreaker", { volume = 0.7 })
+		end
+	else
+		breakerDisplayProgress *= math.exp(-BREAKER_DECAY_RATE * math.clamp(deltaTime, 0, 0.1))
+		if breakerDisplayProgress < 0.005 then
+			breakerDisplayProgress = 0
 		end
 	end
 
-	applyAccent(accent)
-	panel.Visible = true
+	local radial = radialPrompt
+	if radial ~= nil and not isBlocked() then
+		radial.setProgress(breakerDisplayProgress)
+	end
 end
 
 local function updateHold(player: Player): ()
@@ -390,9 +378,9 @@ local function updateHold(player: Player): ()
 
 	local now = os.clock()
 	holdProgress = math.clamp((now - holdStartedAt) / LootConfig.INTERACTION.EXTRACT_HOLD_TIME, 0, 1)
-	local fill = holdBarFill
-	if fill ~= nil and fill.Parent ~= nil then
-		fill.Size = UDim2.fromScale(holdProgress, 1)
+	local radial = radialPrompt
+	if radial ~= nil then
+		radial.setProgress(holdProgress)
 	end
 	if not holdSent and holdProgress >= 1 then
 		holdSent = true
@@ -485,6 +473,7 @@ function InteractionController.start(): ()
 	localActionCooldownUntil = 0
 	localDropCooldownUntil = 0
 	table.clear(activeBreakerPrompts)
+	clearActiveBreakerPrompt(nil)
 	cancelHold()
 
 	buildUi()
@@ -499,19 +488,15 @@ function InteractionController.start(): ()
 		if not started then
 			return
 		end
+		updateBreakerPrompt(deltaTime)
+
 		if isBlocked() then
 			scanAccumulator = 0
-			if currentCandidate ~= nil then
+			if currentCandidate ~= nil or holdActive then
 				currentCandidate = nil
 				cancelHold()
-				renderPrompt()
-			else
-				cancelHold()
-				local panel = promptPanel
-				if panel ~= nil and panel.Visible then
-					renderPrompt()
-				end
 			end
+			renderPrompt()
 			return
 		end
 
@@ -558,18 +543,16 @@ function InteractionController.stop(): ()
 		promptHiddenConnection:Disconnect()
 		promptHiddenConnection = nil
 	end
+
+	clearActiveBreakerPrompt(nil)
+	if radialPrompt ~= nil then
+		radialPrompt.destroy()
+		radialPrompt = nil
+	end
 	if screenGui ~= nil then
 		screenGui:Destroy()
 		screenGui = nil
 	end
-	promptPanel = nil
-	promptStroke = nil
-	keycap = nil
-	keycapStroke = nil
-	keyLabel = nil
-	actionLabel = nil
-	holdBarTrack = nil
-	holdBarFill = nil
 	currentCandidate = nil
 	localPlayer = nil
 	table.clear(activeBreakerPrompts)

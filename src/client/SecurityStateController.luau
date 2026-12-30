@@ -6,6 +6,8 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Remotes = require(Shared.Remotes)
 local Types = require(Shared.Types)
 
+local SoundHelper = require(script.Parent.SoundHelper)
+
 export type ChangedCallback = (Types.SecuritySnapshot) -> ()
 
 local SecurityStateController = {}
@@ -19,6 +21,8 @@ local snapshot: Types.SecuritySnapshot = {
 }
 local listeners: { ChangedCallback } = {}
 local updatedConnection: RBXScriptConnection? = nil
+local previousCameraStates: { [string]: Types.CameraState } = {}
+local lastCameraBeepAt = -math.huge
 
 local function isValidCameraState(value: any): boolean
 	return value == "Idle" or value == "Suspicious" or value == "Alerted" or value == "Disabled"
@@ -134,8 +138,31 @@ function SecurityStateController.start(): ()
 		if normalized == nil then
 			return
 		end
+		local shouldBeep = false
+		if hasReceivedSnapshot then
+			for _, camera in ipairs(normalized.cameras) do
+				local previous = previousCameraStates[camera.cameraId]
+				if
+					camera.isPowered
+					and (camera.state == "Suspicious" or camera.state == "Alerted")
+					and previous ~= camera.state
+					and previous ~= "Alerted"
+				then
+					shouldBeep = true
+				end
+			end
+		end
+		table.clear(previousCameraStates)
+		for _, camera in ipairs(normalized.cameras) do
+			previousCameraStates[camera.cameraId] = camera.state
+		end
+
 		hasReceivedSnapshot = true
 		snapshot = normalized
+		if shouldBeep and (os.clock() - lastCameraBeepAt) >= 0.25 then
+			lastCameraBeepAt = os.clock()
+			SoundHelper.play("CameraBeep", { volume = 0.55 })
+		end
 		emitChanged()
 	end)
 
@@ -165,6 +192,8 @@ function SecurityStateController.stop(): ()
 		updatedConnection:Disconnect()
 		updatedConnection = nil
 	end
+	table.clear(previousCameraStates)
+	lastCameraBeepAt = -math.huge
 	table.clear(listeners)
 end
 

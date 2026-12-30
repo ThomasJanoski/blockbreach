@@ -122,13 +122,35 @@ local StealthConfig = {
 	BILLBOARD = {
 		NAME = "GuardStateBillboard",
 		LABEL_NAME = "StateLabel",
-		STATE_LABELS = {
-			Patrol = "PATROL",
-			Suspicious = "? SUSPICIOUS",
-			Alerted = "! ALERTED",
-			Combat = "! COMBAT",
-			Neutralized = "NEUTRALIZED",
+		SIZE_X = 36,
+		SIZE_Y = 36,
+		MAX_DISTANCE = 70,
+		STUDS_OFFSET_Y = 1.6,
+		ICONS = {
+			Suspicious = "?",
+			Alerted = "!",
+			Combat = "!",
 		},
+		VISIBLE_STATES = {
+			Suspicious = true,
+			Alerted = true,
+			Combat = true,
+		},
+	},
+
+	ANIMATION = {
+		IDLE_FOLDER_NAME = "GuardAnimations",
+		IDLE_NAME = "Idle",
+		WALK_NAME = "Walk",
+		RUN_NAME = "Run",
+		WALK_SPEED_REFERENCE = 10,
+		RUN_SPEED_REFERENCE = 20,
+		MOVE_START_SPEED = 0.6,
+		MOVE_BLEND_RANGE = 3.0,
+		RUN_START_SPEED = 12,
+		RUN_BLEND_RANGE = 8,
+		WEIGHT_SMOOTH_RATE = 12,
+		REPLICATE_INTERVAL = 0.05,
 	},
 
 	DEBUG_NOISE = false,

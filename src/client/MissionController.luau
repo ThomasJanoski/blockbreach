@@ -8,10 +8,10 @@ local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Remotes = require(Shared.Remotes)
-local Spring = require(Shared.Spring)
 local Types = require(Shared.Types)
 local UiTheme = require(Shared.UiTheme)
 
+local SoundHelper = require(script.Parent.SoundHelper)
 local TabletController = require(script.Parent.TabletController)
 local WeaponFeedbackController = require(script.Parent.WeaponFeedbackController)
 
@@ -19,9 +19,6 @@ type OverlayMode = "None" | "Failed" | "Complete"
 
 local COLORS = UiTheme.COLORS
 local CURSOR_RENDER_BIND_NAME = "BlockBreachMissionCursor"
-local DAMAGE_FREQUENCY = 3.2
-local DAMAGE_DAMPING = 0.9
-local DAMAGE_PEAK_TRANSPARENCY = 0.12
 local RESTART_FALLBACK_TIME = 2.0
 
 local MissionController = {}
@@ -31,10 +28,8 @@ local overlayMode: OverlayMode = "None"
 local restartPending = false
 local restartResetToken = 0
 local localPlayer: Player? = nil
-local previousHealth = 100
 
 local gui: ScreenGui? = nil
-local damageGroup: CanvasGroup? = nil
 local failedOverlay: Frame? = nil
 local restartButton: TextButton? = nil
 local completeOverlay: Frame? = nil
@@ -44,13 +39,9 @@ local completeTimeValue: TextLabel? = nil
 local completeStealthValue: TextLabel? = nil
 local completePayoutValue: TextLabel? = nil
 
-local healthConnection: RBXScriptConnection? = nil
 local characterAddedConnection: RBXScriptConnection? = nil
 local missionConnection: RBXScriptConnection? = nil
-local heartbeatConnection: RBXScriptConnection? = nil
 local cursorOverrideBound = false
-
-local damageSpring: Spring.Spring<number> = Spring.new(1, DAMAGE_FREQUENCY, DAMAGE_DAMPING)
 
 local function enforceFreeCursor(): ()
 	UserInputService.MouseIconEnabled = true
@@ -104,33 +95,6 @@ local function configureText(object: TextLabel | TextButton, maxTextSize: number
 	constraint.MaxTextSize = maxTextSize
 	constraint.MinTextSize = minTextSize
 	constraint.Parent = object
-end
-
-local function addVignetteBar(
-	parent: CanvasGroup,
-	barName: string,
-	position: UDim2,
-	size: UDim2,
-	rotation: number,
-	edgeTransparency: number,
-	innerTransparency: number
-): ()
-	local bar = Instance.new("Frame")
-	bar.Name = barName
-	bar.Position = position
-	bar.Size = size
-	bar.BackgroundColor3 = COLORS.Danger
-	bar.BackgroundTransparency = 0
-	bar.BorderSizePixel = 0
-	bar.Parent = parent
-
-	local gradient = Instance.new("UIGradient")
-	gradient.Rotation = rotation
-	gradient.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, edgeTransparency),
-		NumberSequenceKeypoint.new(1, innerTransparency),
-	})
-	gradient.Parent = bar
 end
 
 local function isFiniteNumber(value: number): boolean
@@ -358,30 +322,6 @@ local function buildUi(): ()
 	screenGui.DisplayOrder = 10
 	screenGui.Parent = playerGui
 	gui = screenGui
-
-	local damage = Instance.new("CanvasGroup")
-	damage.Name = "DamageVignette"
-	damage.Size = UDim2.fromScale(1, 1)
-	damage.BackgroundTransparency = 1
-	damage.BorderSizePixel = 0
-	damage.GroupTransparency = 1
-	damage.Active = false
-	damage.ZIndex = 1
-	damage.Parent = screenGui
-	damageGroup = damage
-
-	local flash = Instance.new("Frame")
-	flash.Name = "DamageFlash"
-	flash.Size = UDim2.fromScale(1, 1)
-	flash.BackgroundColor3 = COLORS.Danger
-	flash.BackgroundTransparency = 0.55
-	flash.BorderSizePixel = 0
-	flash.Parent = damage
-
-	addVignetteBar(damage, "VignetteTop", UDim2.fromScale(0, 0), UDim2.fromScale(1, 0.17), 90, 0.15, 1)
-	addVignetteBar(damage, "VignetteBottom", UDim2.fromScale(0, 0.83), UDim2.fromScale(1, 0.17), 90, 1, 0.15)
-	addVignetteBar(damage, "VignetteLeft", UDim2.fromScale(0, 0), UDim2.fromScale(0.12, 1), 0, 0.15, 1)
-	addVignetteBar(damage, "VignetteRight", UDim2.fromScale(0.88, 0), UDim2.fromScale(0.12, 1), 0, 1, 0.15)
 
 	local overlay = Instance.new("Frame")
 	overlay.Name = "FailedOverlay"
@@ -616,33 +556,8 @@ local function attemptRestart(): ()
 	end)
 end
 
-local function triggerDamageFlash(): ()
-	damageSpring:SnapTo(DAMAGE_PEAK_TRANSPARENCY)
-	damageSpring.Target = 1
-end
-
-local function onCharacter(character: Model): ()
-	if healthConnection ~= nil then
-		healthConnection:Disconnect()
-		healthConnection = nil
-	end
-
+local function onCharacter(_character: Model): ()
 	WeaponFeedbackController.reset()
-
-	local humanoidInstance = character:FindFirstChildOfClass("Humanoid")
-	if humanoidInstance == nil then
-		previousHealth = 100
-		return
-	end
-	local humanoid = humanoidInstance :: Humanoid
-	previousHealth = humanoid.Health
-
-	healthConnection = humanoid.HealthChanged:Connect(function(newHealth: number)
-		if newHealth < (previousHealth - 0.05) and previousHealth > 0 then
-			triggerDamageFlash()
-		end
-		previousHealth = newHealth
-	end)
 end
 
 function MissionController.isFailed(): boolean
@@ -669,13 +584,6 @@ function MissionController.start(): ()
 
 	buildUi()
 
-	damageSpring:SnapTo(1)
-	damageSpring.Target = 1
-	local damage = damageGroup
-	if damage ~= nil then
-		damage.GroupTransparency = 1
-	end
-
 	local button = restartButton
 	if button ~= nil then
 		button.Activated:Connect(attemptRestart)
@@ -696,6 +604,7 @@ function MissionController.start(): ()
 		elseif state == "Completed" then
 			local result = readMissionResult(data.result)
 			if result ~= nil then
+				SoundHelper.play("Extraction", { volume = 0.75 })
 				setOverlayMode("Complete", result)
 			end
 		elseif state == "Active" then
@@ -707,14 +616,6 @@ function MissionController.start(): ()
 		onCharacter(player.Character)
 	end
 	characterAddedConnection = player.CharacterAdded:Connect(onCharacter)
-
-	heartbeatConnection = RunService.Heartbeat:Connect(function(deltaTime: number)
-		damageSpring:Step(math.clamp(deltaTime, 0, 0.1))
-		local group = damageGroup
-		if group ~= nil and group.Parent ~= nil then
-			group.GroupTransparency = math.clamp(damageSpring.Value, 0, 1)
-		end
-	end)
 end
 
 function MissionController.stop(): ()
@@ -724,10 +625,6 @@ function MissionController.stop(): ()
 
 	started = false
 
-	if healthConnection ~= nil then
-		healthConnection:Disconnect()
-		healthConnection = nil
-	end
 	if characterAddedConnection ~= nil then
 		characterAddedConnection:Disconnect()
 		characterAddedConnection = nil
@@ -736,10 +633,6 @@ function MissionController.stop(): ()
 		missionConnection:Disconnect()
 		missionConnection = nil
 	end
-	if heartbeatConnection ~= nil then
-		heartbeatConnection:Disconnect()
-		heartbeatConnection = nil
-	end
 	setCursorOverride(false)
 	TabletController.setInputLocked(false)
 
@@ -747,7 +640,6 @@ function MissionController.stop(): ()
 		gui:Destroy()
 		gui = nil
 	end
-	damageGroup = nil
 	failedOverlay = nil
 	restartButton = nil
 	completeOverlay = nil

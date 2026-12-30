@@ -9,6 +9,7 @@ local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
 local Spring = require(Shared.Spring)
 local StealthConfig = require(Shared.StealthConfig)
 
+local DamageFeedbackController = require(script.Parent.DamageFeedbackController)
 local InputController = require(script.Parent.InputController)
 local PostureController = require(script.Parent.PostureController)
 local WeaponFeedbackController = require(script.Parent.WeaponFeedbackController)
@@ -55,10 +56,12 @@ local function onRenderStep(deltaTime: number): ()
 		local sideOffset = LEAN_SIDE_OFFSET * leanAlpha
 		local rollAngle = -LEAN_ROLL_RADIANS * leanAlpha
 		local recoil = WeaponFeedbackController.getCameraOffset()
+		local flinch = DamageFeedbackController.getCameraFlinchOffset()
 		camera.CFrame = camera.CFrame
 			* CFrame.new(sideOffset, crouchOffset, 0)
 			* CFrame.Angles(0, 0, rollAngle)
 			* CFrame.Angles(recoil.X, recoil.Y, 0)
+			* CFrame.Angles(flinch.X, flinch.Y, flinch.Z)
 	end
 end
 

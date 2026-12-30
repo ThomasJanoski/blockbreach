@@ -11,6 +11,7 @@ local StealthConfig = require(Shared.StealthConfig)
 local Types = require(Shared.Types)
 local UiTheme = require(Shared.UiTheme)
 
+local GuardAnimation = require(script.Parent.GuardAnimation)
 local GuardBrain = require(script.Parent.guards.GuardBrain)
 local GuardCombat = require(script.Parent.guards.GuardCombat)
 local GuardDetection = require(script.Parent.GuardDetection)
@@ -44,6 +45,7 @@ type GuardRuntime = {
 	root: BasePart,
 	head: BasePart?,
 	rig: GuardRig.GuardRig,
+	animation: GuardAnimation.GuardAnimation?,
 	movement: GuardMovement.GuardMovement,
 	brain: Types.GuardAgent,
 	waypoints: { Vector3 },
@@ -52,6 +54,7 @@ type GuardRuntime = {
 	lastState: Types.GuardState,
 	lastIntent: Types.GuardIntent,
 	lastMoveTarget: Vector3?,
+	stateBillboard: BillboardGui?,
 	stateLabel: TextLabel?,
 	stateStroke: UIStroke?,
 	spawnCFrame: CFrame,
@@ -146,82 +149,94 @@ local function loadWaypoints(guardId: string): { Vector3 }
 	return waypoints
 end
 
-local function resolveStateVisual(state: Types.GuardState): (string, Color3)
-	local labels = StealthConfig.BILLBOARD.STATE_LABELS
+local function resolveStateVisual(state: Types.GuardState): (string, Color3, boolean)
+	local cfg = StealthConfig.BILLBOARD
 	if state == "Suspicious" then
-		return labels.Suspicious, UiTheme.COLORS.Suspicious
+		return cfg.ICONS.Suspicious, UiTheme.COLORS.Suspicious, cfg.VISIBLE_STATES.Suspicious == true
 	elseif state == "Alerted" then
-		return labels.Alerted, UiTheme.COLORS.Danger
+		return cfg.ICONS.Alerted, UiTheme.COLORS.Danger, cfg.VISIBLE_STATES.Alerted == true
 	elseif state == "Combat" then
-		return labels.Combat, UiTheme.COLORS.Danger
-	elseif state == "Neutralized" then
-		return labels.Neutralized, UiTheme.COLORS.TextSecondary
+		return cfg.ICONS.Combat, UiTheme.COLORS.Danger, cfg.VISIBLE_STATES.Combat == true
 	end
-	return labels.Patrol, UiTheme.COLORS.TextSecondary
+	return "", UiTheme.COLORS.TextSecondary, false
 end
 
-local function createStateBillboard(host: BasePart): (TextLabel, UIStroke)
+local function createStateBillboard(host: BasePart): (BillboardGui, TextLabel, UIStroke)
+	local cfg = StealthConfig.BILLBOARD
 	local billboard = Instance.new("BillboardGui")
-	billboard.Name = StealthConfig.BILLBOARD.NAME
-	billboard.Size = UDim2.fromOffset(130, 34)
-	billboard.StudsOffset = Vector3.new(0, 1.6, 0)
-	billboard.MaxDistance = 80
+	billboard.Name = cfg.NAME
+	billboard.Size = UDim2.fromOffset(cfg.SIZE_X, cfg.SIZE_Y)
+	billboard.StudsOffset = Vector3.new(0, cfg.STUDS_OFFSET_Y, 0)
+	billboard.MaxDistance = cfg.MAX_DISTANCE
 	billboard.AlwaysOnTop = true
 	billboard.LightInfluence = 0
 	billboard.Adornee = host
+	billboard.Enabled = false
 	billboard.Parent = host
 
+	local badge = Instance.new("Frame")
+	badge.Name = "Badge"
+	badge.Size = UDim2.fromScale(1, 1)
+	badge.BackgroundColor3 = UiTheme.COLORS.Background
+	badge.BackgroundTransparency = 0.18
+	badge.BorderSizePixel = 0
+	badge.Parent = billboard
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 8)
+	corner.Parent = badge
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Name = "BadgeStroke"
+	stroke.Color = UiTheme.COLORS.Suspicious
+	stroke.Thickness = 1.5
+	stroke.Transparency = 0.05
+	stroke.Parent = badge
+
 	local label = Instance.new("TextLabel")
-	label.Name = StealthConfig.BILLBOARD.LABEL_NAME
+	label.Name = cfg.LABEL_NAME
 	label.Size = UDim2.fromScale(1, 1)
-	label.BackgroundColor3 = UiTheme.COLORS.Background
-	label.BackgroundTransparency = 0.2
+	label.BackgroundTransparency = 1
 	label.BorderSizePixel = 0
 	label.Font = UiTheme.FONT
-	label.Text = "PATROL"
-	label.TextColor3 = UiTheme.COLORS.TextSecondary
+	label.Text = ""
+	label.TextColor3 = UiTheme.COLORS.Suspicious
 	label.TextScaled = true
 	label.TextXAlignment = Enum.TextXAlignment.Center
 	label.TextYAlignment = Enum.TextYAlignment.Center
-	label.Parent = billboard
-
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, 6)
-	corner.Parent = label
-
-	local stroke = Instance.new("UIStroke")
-	stroke.Color = UiTheme.COLORS.Border
-	stroke.Thickness = 1.5
-	stroke.Transparency = 0.1
-	stroke.Parent = label
+	label.ZIndex = 2
+	label.Parent = badge
 
 	local constraint = Instance.new("UITextSizeConstraint")
-	constraint.MaxTextSize = 18
-	constraint.MinTextSize = 8
+	constraint.MaxTextSize = 22
+	constraint.MinTextSize = 12
 	constraint.Parent = label
 
-	return label, stroke
+	local aspect = Instance.new("UIAspectRatioConstraint")
+	aspect.AspectRatio = 1
+	aspect.Parent = badge
+
+	return billboard, label, stroke
 end
 
-local function setupStateVisual(host: BasePart): (TextLabel?, UIStroke?)
-	local billboard = host:FindFirstChild(StealthConfig.BILLBOARD.NAME)
-	if billboard ~= nil and billboard:IsA("BillboardGui") then
-		local label = billboard:FindFirstChild(StealthConfig.BILLBOARD.LABEL_NAME)
-		if label ~= nil and label:IsA("TextLabel") then
-			local stroke = label:FindFirstChildWhichIsA("UIStroke")
-			return label, if stroke ~= nil then stroke else nil
-		end
+local function setupStateVisual(host: BasePart): (BillboardGui?, TextLabel?, UIStroke?)
+	local existing = host:FindFirstChild(StealthConfig.BILLBOARD.NAME)
+	if existing ~= nil then
+		existing:Destroy()
 	end
-
-	local label, stroke = createStateBillboard(host)
-	return label, stroke
+	local billboard, label, stroke = createStateBillboard(host)
+	return billboard, label, stroke
 end
 
 local function applyStateVisual(runtime: GuardRuntime, state: Types.GuardState): ()
-	local text, color = resolveStateVisual(state)
+	local text, color, visible = resolveStateVisual(state)
+	local billboard = runtime.stateBillboard
+	if billboard ~= nil and billboard.Parent ~= nil then
+		billboard.Enabled = visible
+	end
 	local label = runtime.stateLabel
 	if label ~= nil and label.Parent ~= nil then
-		label.Text = text
+		label.Text = if visible then text else ""
 		label.TextColor3 = color
 	end
 	local stroke = runtime.stateStroke
@@ -272,6 +287,7 @@ local function unregisterGuard(instance: Instance): ()
 	table.clear(runtime.connections)
 
 	GuardMovement.destroy(runtime.movement)
+	GuardAnimation.destroy(runtime.animation)
 	GuardRig.destroy(runtime.rig)
 
 	if started then
@@ -316,6 +332,11 @@ local function registerGuard(instance: Instance): ()
 		return
 	end
 
+	local animation = GuardAnimation.new(model, humanoid)
+	if animation == nil then
+		warn("[GuardService] Failed to initialize GuardAnimation for " .. model:GetFullName())
+	end
+
 	local waypoints = loadWaypoints(guardId)
 	if #waypoints == 0 then
 		warn(
@@ -331,7 +352,7 @@ local function registerGuard(instance: Instance): ()
 	humanoid.BreakJointsOnDeath = false
 	humanoid.Health = maxHealth
 
-	local stateLabel, stateStroke = setupStateVisual(rig.head or root)
+	local stateBillboard, stateLabel, stateStroke = setupStateVisual(rig.head or root)
 	local runtime: GuardRuntime = {
 		model = model,
 		guardId = guardId,
@@ -340,6 +361,7 @@ local function registerGuard(instance: Instance): ()
 		root = root,
 		head = rig.head,
 		rig = rig,
+		animation = animation,
 		movement = GuardMovement.new(humanoid, root),
 		brain = GuardBrain.new(),
 		waypoints = waypoints,
@@ -348,6 +370,7 @@ local function registerGuard(instance: Instance): ()
 		lastState = "Patrol",
 		lastIntent = idleIntent(),
 		lastMoveTarget = nil,
+		stateBillboard = stateBillboard,
 		stateLabel = stateLabel,
 		stateStroke = stateStroke,
 		spawnCFrame = model:GetPivot(),
@@ -605,6 +628,7 @@ local function step(deltaTime: number): ()
 
 	for _, runtime in pairs(guards) do
 		applyGuardIntent(runtime, dt)
+		GuardAnimation.update(runtime.animation, dt)
 	end
 
 	local now = os.clock()
@@ -642,6 +666,7 @@ local function neutralizeGuard(runtime: GuardRuntime, reason: string): boolean
 
 	GuardCombat.cancel(runtime.model)
 	GuardMovement.destroy(runtime.movement)
+	GuardAnimation.stop(runtime.animation)
 	GuardRig.destroy(runtime.rig)
 	runtime.isStrafing = false
 	runtime.lastMoveTarget = nil
@@ -688,6 +713,14 @@ local function resetGuard(runtime: GuardRuntime): ()
 	humanoid.AutoRotate = true
 	humanoid.WalkSpeed = 0
 	humanoid.Health = math.max(1, runtime.maxHealth)
+
+	GuardAnimation.reset(runtime.animation)
+	if runtime.animation == nil then
+		runtime.animation = GuardAnimation.new(model, humanoid)
+		if runtime.animation ~= nil then
+			GuardAnimation.reset(runtime.animation)
+		end
+	end
 
 	local rig = GuardRig.new(model)
 	if rig ~= nil then

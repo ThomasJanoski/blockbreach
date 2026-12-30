@@ -7,27 +7,37 @@ local Workspace = game:GetService("Workspace")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Spring = require(Shared.Spring)
 
+local SoundHelper = require(script.Parent.SoundHelper)
+
 local RENDER_BIND_NAME = "BlockBreachWeaponFeedback"
 
-local CAMERA_FREQUENCY = 16
-local CAMERA_DAMPING = 0.82
-local VIEW_POSITION_FREQUENCY = 15
-local VIEW_POSITION_DAMPING = 0.88
-local VIEW_ROTATION_FREQUENCY = 15
-local VIEW_ROTATION_DAMPING = 0.88
+local CAMERA_FREQUENCY = 18
+local CAMERA_DAMPING = 0.74
+local VIEW_POSITION_FREQUENCY = 17
+local VIEW_POSITION_DAMPING = 0.68
+local VIEW_ROTATION_FREQUENCY = 16
+local VIEW_ROTATION_DAMPING = 0.70
 local SLIDE_FREQUENCY = 30
 local SLIDE_DAMPING = 0.95
+local FOV_FREQUENCY = 20
+local FOV_DAMPING = 0.65
 
-local CAMERA_PITCH_IMPULSE = 6.0
-local CAMERA_YAW_IMPULSE = 1.8
-local VIEW_POSITION_KICK = Vector3.new(0.9, 0.8, 9.0)
-local VIEW_ROTATION_KICK = Vector3.new(4.0, 2.0, 1.4)
+local CAMERA_PITCH_IMPULSE = 4.6
+local CAMERA_YAW_IMPULSE = 1.4
+local VIEW_POSITION_KICK_X = 0.9
+local VIEW_POSITION_KICK_Y = 0.7
+local VIEW_POSITION_KICK_Z = 10.0
+local VIEW_PITCH_KICK = 6.0
+local VIEW_YAW_KICK = 2.2
+local VIEW_ROLL_KICK = 1.5
 local ADS_RECOIL_SCALE = 0.62
+local FOV_KICK_HIP = 95
+local FOV_KICK_ADS = 42
 
 local SLIDE_TRAVEL = 0.075
 local SLIDE_HOLD_TIME = 0.04
-local MUZZLE_FLASH_TIME = 0.045
-local TRACER_LIFETIME = 0.07
+
+export type ShotListener = (adsActive: boolean) -> ()
 
 type ViewmodelBinding = {
 	rig: Model,
@@ -40,54 +50,18 @@ local WeaponFeedbackController = {}
 
 local started = false
 local binding: ViewmodelBinding? = nil
-local flashPart: Part? = nil
-local flashUntil = 0
-local flashRoll = 0
-local slideHoldUntil = 0
+local flashSlideHoldUntil = 0
 local muzzleWorldCFrame: CFrame? = nil
+local shotListeners: { ShotListener } = {}
 
 local cameraPitchSpring = Spring.new(0, CAMERA_FREQUENCY, CAMERA_DAMPING)
 local cameraYawSpring = Spring.new(0, CAMERA_FREQUENCY, CAMERA_DAMPING)
-local viewPositionSpring = Spring.new(Vector3.zero, VIEW_POSITION_FREQUENCY, VIEW_POSITION_DAMPING)
-local viewRotationSpring = Spring.new(Vector3.zero, VIEW_ROTATION_FREQUENCY, VIEW_ROTATION_DAMPING)
+local recoilPositionSpring = Spring.new(Vector3.zero, VIEW_POSITION_FREQUENCY, VIEW_POSITION_DAMPING)
+local recoilRotationSpring = Spring.new(Vector3.zero, VIEW_ROTATION_FREQUENCY, VIEW_ROTATION_DAMPING)
 local slideSpring = Spring.new(0, SLIDE_FREQUENCY, SLIDE_DAMPING)
+local fovKickSpring = Spring.new(0, FOV_FREQUENCY, FOV_DAMPING)
 
 local rng = Random.new()
-local activeTracers: { [Part]: boolean } = {}
-
-local function ensureFlashPart(): ()
-	if flashPart ~= nil and flashPart.Parent ~= nil then
-		return
-	end
-	local camera = Workspace.CurrentCamera
-	if camera == nil then
-		return
-	end
-
-	local part = Instance.new("Part")
-	part.Name = "WeaponMuzzleFlash"
-	part.Anchored = true
-	part.CanCollide = false
-	part.CanQuery = false
-	part.CanTouch = false
-	part.CastShadow = false
-	part.Massless = true
-	part.Material = Enum.Material.Neon
-	part.Color = Color3.fromRGB(255, 196, 0)
-	part.Size = Vector3.new(0.085, 0.085, 0.16)
-	part.Transparency = 1
-	part.Parent = camera
-	flashPart = part
-end
-
-local function clearTracers(): ()
-	for part in pairs(activeTracers) do
-		if part.Parent ~= nil then
-			part:Destroy()
-		end
-	end
-	table.clear(activeTracers)
-end
 
 local function onRenderStep(deltaTime: number): ()
 	if not started then
@@ -96,28 +70,14 @@ local function onRenderStep(deltaTime: number): ()
 	local dt = math.clamp(deltaTime, 0, 0.1)
 	local now = os.clock()
 
-	slideSpring.Target = if now <= slideHoldUntil then SLIDE_TRAVEL else 0
+	slideSpring.Target = if now <= flashSlideHoldUntil then SLIDE_TRAVEL else 0
 
 	cameraPitchSpring:Step(dt)
 	cameraYawSpring:Step(dt)
-	viewPositionSpring:Step(dt)
-	viewRotationSpring:Step(dt)
+	recoilPositionSpring:Step(dt)
+	recoilRotationSpring:Step(dt)
 	slideSpring:Step(dt)
-
-	local flash = flashPart
-	if flash ~= nil and flash.Parent ~= nil then
-		local currentBinding = binding
-		local muzzleCFrame = muzzleWorldCFrame
-		if muzzleCFrame == nil and currentBinding ~= nil then
-			muzzleCFrame = currentBinding.muzzle.WorldCFrame
-		end
-		if now < flashUntil and muzzleCFrame ~= nil then
-			flash.Transparency = 0
-			flash.CFrame = muzzleCFrame * CFrame.new(0, 0, -0.055) * CFrame.Angles(0, 0, flashRoll)
-		else
-			flash.Transparency = 1
-		end
-	end
+	fovKickSpring:Step(dt)
 end
 
 function WeaponFeedbackController.start(): ()
@@ -125,12 +85,7 @@ function WeaponFeedbackController.start(): ()
 		return
 	end
 	started = true
-	ensureFlashPart()
-	cameraPitchSpring:SnapTo(0)
-	cameraYawSpring:SnapTo(0)
-	viewPositionSpring:SnapTo(Vector3.zero)
-	viewRotationSpring:SnapTo(Vector3.zero)
-	slideSpring:SnapTo(0)
+	WeaponFeedbackController.reset()
 
 	RunService:BindToRenderStep(
 		RENDER_BIND_NAME,
@@ -163,6 +118,14 @@ function WeaponFeedbackController.setMuzzleCFrame(cframe: CFrame): ()
 	muzzleWorldCFrame = cframe
 end
 
+function WeaponFeedbackController.getMuzzleCFrame(): CFrame?
+	local currentBinding = binding
+	if currentBinding ~= nil then
+		return currentBinding.muzzle.WorldCFrame
+	end
+	return muzzleWorldCFrame
+end
+
 function WeaponFeedbackController.getMuzzlePosition(): Vector3?
 	local currentBinding = binding
 	if currentBinding ~= nil then
@@ -171,87 +134,72 @@ function WeaponFeedbackController.getMuzzlePosition(): Vector3?
 	return nil
 end
 
+function WeaponFeedbackController.onShotFired(callback: ShotListener): () -> ()
+	local listener = callback
+	table.insert(shotListeners, listener)
+	return function()
+		local index = table.find(shotListeners, listener)
+		if index ~= nil then
+			table.remove(shotListeners, index)
+		end
+	end
+end
+
 function WeaponFeedbackController.playShot(adsActive: boolean): ()
 	if not started then
 		return
 	end
-	ensureFlashPart()
 
 	local scale = if adsActive then ADS_RECOIL_SCALE else 1
 	local now = os.clock()
 
 	cameraPitchSpring:Impulse(CAMERA_PITCH_IMPULSE * scale)
 	cameraYawSpring:Impulse(rng:NextNumber(-CAMERA_YAW_IMPULSE, CAMERA_YAW_IMPULSE) * scale)
-	viewPositionSpring:Impulse(
+
+	recoilPositionSpring:Impulse(
 		Vector3.new(
-			rng:NextNumber(-VIEW_POSITION_KICK.X, VIEW_POSITION_KICK.X) * scale,
-			VIEW_POSITION_KICK.Y * scale,
-			VIEW_POSITION_KICK.Z * scale
+			rng:NextNumber(-VIEW_POSITION_KICK_X, VIEW_POSITION_KICK_X) * scale,
+			rng:NextNumber(0.25, VIEW_POSITION_KICK_Y) * scale,
+			VIEW_POSITION_KICK_Z * scale
 		)
 	)
-	viewRotationSpring:Impulse(
+	recoilRotationSpring:Impulse(
 		Vector3.new(
-			VIEW_ROTATION_KICK.X * scale,
-			rng:NextNumber(-VIEW_ROTATION_KICK.Y, VIEW_ROTATION_KICK.Y) * scale,
-			rng:NextNumber(-VIEW_ROTATION_KICK.Z, VIEW_ROTATION_KICK.Z) * scale
+			VIEW_PITCH_KICK * scale,
+			rng:NextNumber(-VIEW_YAW_KICK, VIEW_YAW_KICK) * scale,
+			rng:NextNumber(-VIEW_ROLL_KICK, VIEW_ROLL_KICK) * scale
 		)
 	)
 
-	slideHoldUntil = now + SLIDE_HOLD_TIME
+	flashSlideHoldUntil = now + SLIDE_HOLD_TIME
 	slideSpring.Target = SLIDE_TRAVEL
+	fovKickSpring:Impulse(if adsActive then FOV_KICK_ADS else FOV_KICK_HIP)
 
-	flashUntil = now + MUZZLE_FLASH_TIME
-	flashRoll = rng:NextNumber(0, math.pi * 2)
-end
+	SoundHelper.play("WeaponShot", {
+		volume = 0.72,
+		playbackSpeed = rng:NextNumber(0.97, 1.03),
+	})
 
-function WeaponFeedbackController.playTracer(from: Vector3, to: Vector3): ()
-	if not started then
-		return
-	end
-	local delta = to - from
-	local distance = delta.Magnitude
-	if distance < 0.5 then
-		return
-	end
-	local camera = Workspace.CurrentCamera
-	if camera == nil then
-		return
-	end
-
-	local part = Instance.new("Part")
-	part.Name = "WeaponTracer"
-	part.Anchored = true
-	part.CanCollide = false
-	part.CanQuery = false
-	part.CanTouch = false
-	part.CastShadow = false
-	part.Massless = true
-	part.Material = Enum.Material.Neon
-	part.Color = Color3.fromRGB(255, 220, 150)
-	part.Transparency = 0.4
-	part.Size = Vector3.new(0.035, 0.035, distance)
-	part.CFrame = CFrame.lookAt(from:Lerp(to, 0.5), to)
-	part.Parent = camera
-	activeTracers[part] = true
-
-	task.delay(TRACER_LIFETIME, function()
-		activeTracers[part] = nil
-		if part.Parent ~= nil then
-			part:Destroy()
+	for _, listener in ipairs(shotListeners) do
+		local ok, err = pcall(listener, adsActive)
+		if not ok then
+			warn("[WeaponFeedbackController] Shot listener failed: " .. tostring(err))
 		end
-	end)
+	end
 end
 
 function WeaponFeedbackController.getCameraOffset(): Vector3
 	return Vector3.new(cameraPitchSpring.Value, cameraYawSpring.Value, 0)
 end
 
-function WeaponFeedbackController.getViewmodelPositionOffset(): Vector3
-	return viewPositionSpring.Value
+function WeaponFeedbackController.getViewmodelRecoilCFrame(): CFrame
+	local position = recoilPositionSpring.Value
+	local rotation = recoilRotationSpring.Value
+	return CFrame.new(position) * CFrame.Angles(rotation.X, rotation.Y, rotation.Z)
 end
 
-function WeaponFeedbackController.getViewmodelRotationOffset(): Vector3
-	return viewRotationSpring.Value
+function WeaponFeedbackController.getFovKickOffset(): number
+	return fovKickSpring.Value
 end
 
 function WeaponFeedbackController.getSlideOffset(): number
@@ -261,15 +209,11 @@ end
 function WeaponFeedbackController.reset(): ()
 	cameraPitchSpring:SnapTo(0)
 	cameraYawSpring:SnapTo(0)
-	viewPositionSpring:SnapTo(Vector3.zero)
-	viewRotationSpring:SnapTo(Vector3.zero)
+	recoilPositionSpring:SnapTo(Vector3.zero)
+	recoilRotationSpring:SnapTo(Vector3.zero)
 	slideSpring:SnapTo(0)
-	slideHoldUntil = 0
-	flashUntil = 0
-	if flashPart ~= nil and flashPart.Parent ~= nil then
-		flashPart.Transparency = 1
-	end
-	clearTracers()
+	fovKickSpring:SnapTo(0)
+	flashSlideHoldUntil = 0
 end
 
 function WeaponFeedbackController.stop(): ()
@@ -278,12 +222,8 @@ function WeaponFeedbackController.stop(): ()
 	end
 	started = false
 	RunService:UnbindFromRenderStep(RENDER_BIND_NAME)
-
-	if flashPart ~= nil then
-		flashPart:Destroy()
-		flashPart = nil
-	end
-	clearTracers()
+	WeaponFeedbackController.reset()
+	table.clear(shotListeners)
 	binding = nil
 	muzzleWorldCFrame = nil
 end

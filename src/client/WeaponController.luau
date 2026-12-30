@@ -12,14 +12,23 @@ local Types = require(Shared.Types)
 
 local InputController = require(script.Parent.InputController)
 local MissionController = require(script.Parent.MissionController)
+local SoundHelper = require(script.Parent.SoundHelper)
 local TabletController = require(script.Parent.TabletController)
 local ViewmodelController = require(script.Parent.ViewmodelController)
+local WeaponEffectsController = require(script.Parent.WeaponEffectsController)
 local WeaponFeedbackController = require(script.Parent.WeaponFeedbackController)
 local WeaponHud = require(script.Parent.WeaponHud)
 
 local WEAPON_CONFIG = CombatConfig.WEAPON
 local LOCAL_FIRE_INTERVAL = WEAPON_CONFIG.FIRE_INTERVAL + WEAPON_CONFIG.CLIENT_FIRE_INTERVAL_MARGIN
 local LOCAL_RELOAD_COOLDOWN = 0.25
+local PENDING_SHOT_TTL = 2.0
+local MAX_PENDING_SHOTS = 24
+
+type PendingShot = {
+	position: Vector3,
+	at: number,
+}
 
 local WeaponController = {}
 
@@ -42,6 +51,7 @@ local lastReloadSentAt = -math.huge
 local lastActiveSent: boolean? = nil
 local lastCharacter: Model? = nil
 local hudHandle: WeaponHud.WeaponHudHandle? = nil
+local pendingShotMuzzles: { [number]: PendingShot } = {}
 
 local weaponStateConnection: RBXScriptConnection? = nil
 local weaponShotConnection: RBXScriptConnection? = nil
@@ -52,6 +62,10 @@ local characterAddedConnection: RBXScriptConnection? = nil
 
 local function isFiniteNumber(value: number): boolean
 	return value == value and value ~= math.huge and value ~= -math.huge
+end
+
+local function isFiniteVector3(value: Vector3): boolean
+	return isFiniteNumber(value.X) and isFiniteNumber(value.Y) and isFiniteNumber(value.Z)
 end
 
 local function readWeaponState(value: unknown): Types.WeaponState?
@@ -135,6 +149,26 @@ local function getDisplayState(): Types.WeaponState
 	}
 end
 
+local function prunePendingShots(now: number): ()
+	local oldestId: number? = nil
+	local oldestAt = math.huge
+	local count = 0
+	for shotId, entry in pairs(pendingShotMuzzles) do
+		if (now - entry.at) > PENDING_SHOT_TTL then
+			pendingShotMuzzles[shotId] = nil
+		else
+			count += 1
+			if entry.at < oldestAt then
+				oldestAt = entry.at
+				oldestId = shotId
+			end
+		end
+	end
+	if count > MAX_PENDING_SHOTS and oldestId ~= nil then
+		pendingShotMuzzles[oldestId] = nil
+	end
+end
+
 local function tryFire(): ()
 	local player = localPlayer
 	if not started or player == nil or MissionController.isEnded() then
@@ -165,7 +199,16 @@ local function tryFire(): ()
 	local aimDirection = camera.CFrame.LookVector
 	Remotes.sendFireWeapon(aimOrigin, aimDirection, shotId)
 	localNextFireAt = now + LOCAL_FIRE_INTERVAL
-	WeaponFeedbackController.playShot(ViewmodelController.isAdsActive())
+	local adsActive = ViewmodelController.isAdsActive()
+	WeaponFeedbackController.playShot(adsActive)
+	local muzzleCFrame = WeaponFeedbackController.getMuzzleCFrame()
+	if muzzleCFrame ~= nil then
+		pendingShotMuzzles[shotId] = {
+			position = muzzleCFrame.Position,
+			at = now,
+		}
+		prunePendingShots(now)
+	end
 end
 
 local function tryReload(): ()
@@ -210,8 +253,12 @@ local function handleWeaponState(value: unknown): ()
 		lastReloadSentAt = -math.huge
 	end
 
+	local wasReloading = serverState.isReloading
 	serverState = incoming
 	stateReceivedAt = now
+	if incoming.isReloading and not wasReloading then
+		SoundHelper.play("WeaponReload", { volume = 0.65 })
+	end
 end
 
 local function handleWeaponShot(value: unknown): ()
@@ -226,11 +273,29 @@ local function handleWeaponShot(value: unknown): ()
 	if typeof(data.origin) ~= "Vector3" or typeof(data.hitPosition) ~= "Vector3" then
 		return
 	end
-	local from = WeaponFeedbackController.getMuzzlePosition()
+
+	local shotId = if typeof(data.shotId) == "number" then data.shotId else nil
+	local pending = if shotId ~= nil then pendingShotMuzzles[shotId] else nil
+	local from: Vector3? = if pending ~= nil then pending.position else WeaponFeedbackController.getMuzzlePosition()
 	if from == nil then
 		from = data.origin
 	end
-	WeaponFeedbackController.playTracer(from :: Vector3, data.hitPosition)
+	if shotId ~= nil then
+		pendingShotMuzzles[shotId] = nil
+	end
+
+	WeaponEffectsController.playTracer(from :: Vector3, data.hitPosition)
+
+	local rawNormal = data.hitNormal
+	if typeof(rawNormal) == "Vector3" and isFiniteVector3(rawNormal) and rawNormal.Magnitude > 0.001 then
+		local hitNormal = rawNormal.Unit
+		local hitGuard = data.hitGuard == true
+		WeaponEffectsController.playImpact(data.hitPosition, hitNormal, hitGuard)
+		SoundHelper.playAt("WeaponImpact", data.hitPosition, {
+			volume = 0.55,
+			playbackSpeed = if hitGuard then 1.08 else 1,
+		})
+	end
 end
 
 local function resetForCharacter(): ()
@@ -239,6 +304,8 @@ local function resetForCharacter(): ()
 	lastReloadSentAt = -math.huge
 	lastActiveSent = nil
 	lastCharacter = nil
+	table.clear(pendingShotMuzzles)
+	WeaponEffectsController.reset()
 end
 
 local function onHeartbeat(): ()
@@ -257,6 +324,8 @@ local function onHeartbeat(): ()
 		nextShotId = 0
 		localNextFireAt = 0
 		lastActiveSent = nil
+		table.clear(pendingShotMuzzles)
+		WeaponEffectsController.reset()
 	end
 
 	local shouldBeActive = shouldWeaponBeActive(player)
@@ -358,6 +427,7 @@ function WeaponController.stop(): ()
 		hudHandle.destroy()
 		hudHandle = nil
 	end
+	table.clear(pendingShotMuzzles)
 	localPlayer = nil
 end
 

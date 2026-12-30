@@ -89,6 +89,7 @@ export type WeaponShotEvent = {
 	guardId: string?,
 	origin: Vector3,
 	hitPosition: Vector3,
+	hitNormal: Vector3?,
 	hitGuard: boolean,
 	neutralized: boolean,
 }

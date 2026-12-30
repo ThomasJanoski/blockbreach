@@ -188,6 +188,7 @@ local function registerBreaker(instance: Instance): ()
 	end
 	local prompt = promptInstance :: ProximityPrompt
 	prompt.KeyboardKeyCode = SecurityConfig.INTERACTION_KEY_CODE
+	prompt.Style = Enum.ProximityPromptStyle.Custom
 
 	local referenceInstance: Instance? = nil
 	if instance:IsA("BasePart") then

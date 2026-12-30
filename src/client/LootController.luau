@@ -11,6 +11,7 @@ local Remotes = require(Shared.Remotes)
 local Types = require(Shared.Types)
 
 local LootHud = require(script.Parent.LootHud)
+local SoundHelper = require(script.Parent.SoundHelper)
 
 export type PickupCandidate = {
 	lootId: string,
@@ -278,7 +279,13 @@ function LootController.start(): ()
 			return
 		end
 		hasReceivedSnapshot = true
+		local previousCarriedCount = #currentSnapshot.carriedItems
+		local pickedUp = #normalized.carriedItems > previousCarriedCount
+			or normalized.carriedValue > currentSnapshot.carriedValue + 0.01
 		currentSnapshot = normalized
+		if pickedUp then
+			SoundHelper.play("LootPickup", { volume = 0.6, playbackSpeed = 0.98 + math.random() * 0.04 })
+		end
 		local currentHud = hudHandle
 		if currentHud ~= nil then
 			currentHud.setVisible(true)

@@ -343,6 +343,7 @@ local function handleFire(player: Player, aimOrigin: unknown, aimDirection: unkn
 	local rayOrigin = serverEyeOrigin + direction * WEAPON_CONFIG.RAY_START_OFFSET
 	local result = Workspace:Raycast(rayOrigin, direction * WEAPON_CONFIG.MAX_RANGE, makeShotRaycastParams(character))
 	local hitPosition = if result ~= nil then result.Position else rayOrigin + direction * WEAPON_CONFIG.MAX_RANGE
+	local hitNormal: Vector3? = if result ~= nil then result.Normal else nil
 
 	local hitGuard = false
 	local neutralized = false
@@ -372,6 +373,7 @@ local function handleFire(player: Player, aimOrigin: unknown, aimDirection: unkn
 		guardId = hitGuardId,
 		origin = rayOrigin,
 		hitPosition = hitPosition,
+		hitNormal = hitNormal,
 		hitGuard = hitGuard,
 		neutralized = neutralized,
 	}
