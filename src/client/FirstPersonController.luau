@@ -7,11 +7,12 @@ local Workspace = game:GetService("Workspace")
 
 local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
 local Spring = require(Shared.Spring)
+local StealthConfig = require(Shared.StealthConfig)
 
 local InputController = require(script.Parent.InputController)
+local PostureController = require(script.Parent.PostureController)
 
-local CROUCH_DEPTH = 1.9
-local CROUCH_SPEED_MULTIPLIER = 0.5
+local CROUCH_DEPTH = math.abs(StealthConfig.POSTURE.CROUCH_CAMERA_OFFSET_Y)
 local LEAN_ROLL_RADIANS = math.rad(7)
 local LEAN_SIDE_OFFSET = 0.5
 local SPRING_FREQUENCY = 10
@@ -24,48 +25,22 @@ local started = false
 local localPlayer: Player? = nil
 local crouchSpring: Spring.Spring<number> = Spring.new(0, SPRING_FREQUENCY, SPRING_DAMPING)
 local leanSpring: Spring.Spring<number> = Spring.new(0, SPRING_FREQUENCY, SPRING_DAMPING)
-local currentHumanoid: Humanoid? = nil
-local baseWalkSpeed = 16
 local characterAddedConnection: RBXScriptConnection? = nil
 
-local function applyCharacter(character: Model): ()
-	local humanoid = character:FindFirstChildOfClass("Humanoid")
-	if humanoid ~= nil then
-		currentHumanoid = humanoid
-		baseWalkSpeed = if humanoid.WalkSpeed > 0 then humanoid.WalkSpeed else 16
-	end
+local function applyCharacter(_character: Model): ()
 	crouchSpring:SnapTo(0)
 	leanSpring:SnapTo(0)
-end
-
-local function updateCharacterReference(): ()
-	local player = localPlayer
-	if player == nil then
-		return
-	end
-
-	local character = player.Character
-	if character == nil then
-		currentHumanoid = nil
-		return
-	end
-
-	local humanoid = character:FindFirstChildOfClass("Humanoid")
-	if humanoid ~= nil and humanoid ~= currentHumanoid then
-		currentHumanoid = humanoid
-		baseWalkSpeed = if humanoid.WalkSpeed > 0 then humanoid.WalkSpeed else 16
-	end
 end
 
 local function onRenderStep(deltaTime: number): ()
 	local dt = math.clamp(deltaTime, 0, 0.1)
 
-	local crouchHeld = InputController.isDown("Crouch")
+	local crouchActive = PostureController.getPredictedPosture() == StealthConfig.POSTURES.CROUCH
 	local leanRight = InputController.isDown("LeanRight")
 	local leanLeft = InputController.isDown("LeanLeft")
 
 	local leanTarget = (if leanRight then 1 else 0) - (if leanLeft then 1 else 0)
-	crouchSpring.Target = if crouchHeld then 1 else 0
+	crouchSpring.Target = if crouchActive then 1 else 0
 	leanSpring.Target = leanTarget
 	crouchSpring:Step(dt)
 	leanSpring:Step(dt)
@@ -81,15 +56,6 @@ local function onRenderStep(deltaTime: number): ()
 		camera.CFrame = camera.CFrame
 			* CFrame.new(sideOffset, crouchOffset, 0)
 			* CFrame.Angles(0, 0, rollAngle)
-	end
-
-	updateCharacterReference()
-	local humanoid = currentHumanoid
-	if humanoid ~= nil and humanoid.Health > 0 and humanoid.Parent ~= nil then
-		local targetSpeed = baseWalkSpeed * (1 - CROUCH_SPEED_MULTIPLIER * crouchAlpha)
-		if math.abs(humanoid.WalkSpeed - targetSpeed) > 0.02 then
-			humanoid.WalkSpeed = targetSpeed
-		end
 	end
 end
 
@@ -159,12 +125,6 @@ function FirstPersonController.stop(): ()
 		characterAddedConnection:Disconnect()
 		characterAddedConnection = nil
 	end
-
-	local humanoid = currentHumanoid
-	if humanoid ~= nil and humanoid.Parent ~= nil and humanoid.Health > 0 then
-		humanoid.WalkSpeed = baseWalkSpeed
-	end
-	currentHumanoid = nil
 
 	local player = localPlayer
 	if player ~= nil then

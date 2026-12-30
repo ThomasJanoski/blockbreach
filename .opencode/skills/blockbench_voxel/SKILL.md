@@ -20,7 +20,8 @@ Antes de chamar `place_cube`, escreva um pequeno orçamento de peças listando p
 - O alvo literal `"root"` é reservado para a raiz do Outliner. Se precisar de um osso/grupo mestre, nomeie como `rig_root`.
 - Guarde e use os **UUIDs** retornados ao criar grupos/elementos e passe sempre `group` ao chamar `place_cube` para nenhum cubo nascer solto na raiz.
 - **Regra Crítica do Pivô:** A `origin` de um grupo define **apenas o eixo de rotação**, e NÃO soma deslocamento às coordenadas dos cubos. Coloque os `from`/`to` de todos os cubos no espaço global de repouso do modelo e posicione a `origin` do grupo exatamente na junta onde aquela peça vai girar no Roblox (ex: dobradiça da porta, junta da cabeça da câmera, eixo do gatilho).
-- Partes que acendem ou mudam de cor no Roblox (ex: `led_camera`, `visor_tablet`, `luz_disjuntor`) devem ficar em cubos próprios com nomes claros para receberem material `Neon` no Studio.
+- Toda parte que se move ou acende via código no Roblox deve usar **Inglês em `PascalCase`** (ex: `RigRoot`, `CameraBase`, `CameraHead`, `StatusLed`, `Slide`, `Magazine`, `Trigger`, `VaultDoor`, `BreakerLever`) e ficar em um **grupo separado** com a `origin` na junta real.
+- Salve sempre os arquivos em `PascalCase` (ex: `assets_blockbench/SecurityCamera.bbmodel` e `SecurityCamera.glb`).
 
 ## 4. Fluxo em Duas Etapas (Blockout Primeiro, Pintura Depois)
 1. **ETAPA A — Blockout SEM TEXTURA:** Crie primeiro toda a silhueta usando `place_cube` sem textura (`untextured blockout`), com dimensões proporcionais (6 a 32 unidades no Generic Model; referência: 16 unidades = 1 bloco padrão).

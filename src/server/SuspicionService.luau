@@ -14,21 +14,24 @@ type PlayerRecord = {
 	alertedUntil: number,
 }
 
-type CameraRecords = { [Player]: PlayerRecord }
+type SourceRecords = { [Player]: PlayerRecord }
+type WeightMap = { [Player]: number }
+
+local CAMERA_SOURCE_PREFIX = "Camera:"
 
 local SuspicionService = {}
 
-local cameraRecords: { [string]: CameraRecords } = {}
+local sourceRecords: { [string]: SourceRecords } = {}
 local lastSentLevels: { [Player]: number } = {}
 local lastSentStates: { [Player]: Types.SuspicionState } = {}
 local playerRemovingConnection: RBXScriptConnection? = nil
 local started = false
 
-local function getRecord(cameraId: string, player: Player): PlayerRecord
-	local records = cameraRecords[cameraId]
+local function getRecord(sourceId: string, player: Player): PlayerRecord
+	local records = sourceRecords[sourceId]
 	if records == nil then
 		records = {}
-		cameraRecords[cameraId] = records
+		sourceRecords[sourceId] = records
 	end
 
 	local record = records[player]
@@ -44,32 +47,41 @@ local function getRecord(cameraId: string, player: Player): PlayerRecord
 	return record
 end
 
+local function classifyValue(value: number): Types.SuspicionState
+	if value >= 99.999 then
+		return SecurityConfig.SUSPICION_STATES.ALERTED
+	elseif value > 0 then
+		return SecurityConfig.SUSPICION_STATES.SUSPICIOUS
+	end
+	return SecurityConfig.SUSPICION_STATES.HIDDEN
+end
+
 local function handlePlayerRemoving(player: Player)
-	for _, records in pairs(cameraRecords) do
+	for _, records in pairs(sourceRecords) do
 		records[player] = nil
 	end
 	lastSentLevels[player] = nil
 	lastSentStates[player] = nil
 end
 
-function SuspicionService.reportCameraVisibility(
-	cameraId: string,
-	visiblePlayers: { [Player]: boolean },
+function SuspicionService.reportSourceVisibility(
+	sourceId: string,
+	weights: WeightMap,
 	now: number,
 	deltaTime: number
-): Types.CameraState
-	local records = cameraRecords[cameraId]
+): { [Player]: Types.SuspicionSourceEntry }
+	local records = sourceRecords[sourceId]
 	if records == nil then
 		records = {}
-		cameraRecords[cameraId] = records
+		sourceRecords[sourceId] = records
 	end
 
 	local fillRate = 100 / SecurityConfig.SUSPICION_FILL_TIME
 
-	for player, isVisible in pairs(visiblePlayers) do
-		if isVisible and player.Parent ~= nil then
-			local record = getRecord(cameraId, player)
-			record.value = math.min(100, record.value + fillRate * deltaTime)
+	for player, weight in pairs(weights) do
+		if typeof(weight) == "number" and weight > 0 and player.Parent ~= nil then
+			local record = getRecord(sourceId, player)
+			record.value = math.min(100, record.value + fillRate * weight * deltaTime)
 			record.lastSeenAt = now
 
 			if record.value >= 100 then
@@ -79,7 +91,8 @@ function SuspicionService.reportCameraVisibility(
 	end
 
 	for player, record in pairs(records) do
-		if visiblePlayers[player] ~= true then
+		local weight = weights[player]
+		if weight == nil or weight <= 0 then
 			local canDecay = now >= record.alertedUntil
 				and (now - record.lastSeenAt) >= SecurityConfig.SUSPICION_DECAY_DELAY
 
@@ -93,11 +106,46 @@ function SuspicionService.reportCameraVisibility(
 		end
 	end
 
+	local report: { [Player]: Types.SuspicionSourceEntry } = {}
+	for player, record in pairs(records) do
+		report[player] = {
+			value = record.value,
+			state = classifyValue(record.value),
+		}
+	end
+
+	return report
+end
+
+function SuspicionService.clearSource(sourceId: string): ()
+	sourceRecords[sourceId] = nil
+end
+
+function SuspicionService.reportCameraVisibility(
+	cameraId: string,
+	visiblePlayers: { [Player]: boolean },
+	now: number,
+	deltaTime: number
+): Types.CameraState
+	local weights: WeightMap = {}
+	for player, isVisible in pairs(visiblePlayers) do
+		if isVisible then
+			weights[player] = 1
+		end
+	end
+
+	local report = SuspicionService.reportSourceVisibility(
+		CAMERA_SOURCE_PREFIX .. cameraId,
+		weights,
+		now,
+		deltaTime
+	)
+
 	local state: Types.CameraState = SecurityConfig.CAMERA_STATES.IDLE
-	for _, record in pairs(records) do
-		if record.value >= 99.999 then
+	for _, entry in pairs(report) do
+		if entry.state == SecurityConfig.SUSPICION_STATES.ALERTED then
 			return SecurityConfig.CAMERA_STATES.ALERTED
-		elseif record.value > 0 then
+		elseif entry.value > 0 then
 			state = SecurityConfig.CAMERA_STATES.SUSPICIOUS
 		end
 	end
@@ -106,14 +154,14 @@ function SuspicionService.reportCameraVisibility(
 end
 
 function SuspicionService.clearCamera(cameraId: string): ()
-	cameraRecords[cameraId] = nil
+	SuspicionService.clearSource(CAMERA_SOURCE_PREFIX .. cameraId)
 end
 
 function SuspicionService.flush(): ()
 	for _, player in ipairs(Players:GetPlayers()) do
 		local maxValue = 0
 
-		for _, records in pairs(cameraRecords) do
+		for _, records in pairs(sourceRecords) do
 			local record = records[player]
 			if record ~= nil and record.value > maxValue then
 				maxValue = record.value
@@ -164,7 +212,7 @@ function SuspicionService.stop(): ()
 		playerRemovingConnection = nil
 	end
 
-	table.clear(cameraRecords)
+	table.clear(sourceRecords)
 	table.clear(lastSentLevels)
 	table.clear(lastSentStates)
 end

@@ -15,6 +15,10 @@ local ACTION_DEFINITIONS: { ActionDefinition } = {
 		keyCodes = { Enum.KeyCode.LeftControl, Enum.KeyCode.C },
 	},
 	{
+		name = "Sprint",
+		keyCodes = { Enum.KeyCode.LeftShift },
+	},
+	{
 		name = "LeanLeft",
 		keyCodes = { Enum.KeyCode.Q },
 	},

@@ -9,6 +9,7 @@ local REMOTES_FOLDER_NAME = "Remotes"
 local SUSPICION_UPDATED_NAME = "SuspicionUpdated"
 local SECURITY_STATE_UPDATED_NAME = "SecurityStateUpdated"
 local REQUEST_SECURITY_STATE_NAME = "RequestSecurityState"
+local POSTURE_CHANGED_NAME = "PostureChanged"
 
 local Remotes = {}
 
@@ -57,17 +58,20 @@ end
 local suspicionUpdated: RemoteEvent
 local securityStateUpdated: RemoteEvent
 local requestSecurityState: RemoteEvent
+local postureChanged: RemoteEvent
 
 if RunService:IsServer() then
 	local folder = getOrCreateFolder()
 	suspicionUpdated = getOrCreateEvent(folder, SUSPICION_UPDATED_NAME)
 	securityStateUpdated = getOrCreateEvent(folder, SECURITY_STATE_UPDATED_NAME)
 	requestSecurityState = getOrCreateEvent(folder, REQUEST_SECURITY_STATE_NAME)
+	postureChanged = getOrCreateEvent(folder, POSTURE_CHANGED_NAME)
 else
 	local folder = waitForFolder()
 	suspicionUpdated = waitForEvent(folder, SUSPICION_UPDATED_NAME)
 	securityStateUpdated = waitForEvent(folder, SECURITY_STATE_UPDATED_NAME)
 	requestSecurityState = waitForEvent(folder, REQUEST_SECURITY_STATE_NAME)
+	postureChanged = waitForEvent(folder, POSTURE_CHANGED_NAME)
 end
 
 function Remotes.getSuspicionUpdated(): RemoteEvent
@@ -92,6 +96,14 @@ end
 
 function Remotes.publishSecurityStateTo(player: Player, snapshot: Types.SecuritySnapshot): ()
 	securityStateUpdated:FireClient(player, snapshot)
+end
+
+function Remotes.getPostureChanged(): RemoteEvent
+	return postureChanged
+end
+
+function Remotes.sendPostureChanged(posture: Types.MovementPosture): ()
+	postureChanged:FireServer(posture)
 end
 
 return Remotes
