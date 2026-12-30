@@ -300,6 +300,29 @@ function SecurityCameraService.disableCamerasByBreakerId(breakerId: string): num
 	return disabledCount
 end
 
+function SecurityCameraService.getSnapshots(): { Types.SecurityCameraSnapshot }
+	local snapshots: { Types.SecurityCameraSnapshot } = {}
+
+	for _, runtime in pairs(cameras) do
+		table.insert(snapshots, {
+			cameraId = runtime.cameraId,
+			label = runtime.model.Name,
+			breakerId = runtime.breakerId,
+			state = runtime.state,
+			isPowered = runtime.isPowered,
+		})
+	end
+
+	table.sort(snapshots, function(a, b)
+		if a.label == b.label then
+			return a.cameraId < b.cameraId
+		end
+		return a.label < b.label
+	end)
+
+	return snapshots
+end
+
 function SecurityCameraService.start(powerAvailabilityCheck: ((string) -> boolean)?): ()
 	if started then
 		return

@@ -7,6 +7,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Remotes = require(Shared.Remotes)
 local SecurityConfig = require(Shared.SecurityConfig)
 local Types = require(Shared.Types)
+local UiTheme = require(Shared.UiTheme)
 
 local SuspicionController = {}
 
@@ -22,9 +23,9 @@ local fillBar: Frame? = nil
 local screenGui: ScreenGui? = nil
 
 local STATE_COLORS: { [string]: Color3 } = {
-	Hidden = Color3.fromRGB(0, 229, 163),
-	Suspicious = Color3.fromRGB(255, 176, 32),
-	Alerted = Color3.fromRGB(255, 59, 92),
+	Hidden = UiTheme.COLORS.Safe,
+	Suspicious = UiTheme.COLORS.Suspicious,
+	Alerted = UiTheme.COLORS.Danger,
 }
 
 local function makeCorner(parent: Instance, radius: number): UICorner
@@ -49,15 +50,15 @@ local function buildUi(): ()
 	panel.AnchorPoint = Vector2.new(0.5, 0)
 	panel.Position = UDim2.fromScale(0.5, 0.035)
 	panel.Size = UDim2.fromScale(0.24, 0.065)
-	panel.BackgroundColor3 = Color3.fromRGB(15, 20, 25)
-	panel.BackgroundTransparency = 0.15
+	panel.BackgroundColor3 = UiTheme.COLORS.Background
+	panel.BackgroundTransparency = UiTheme.BACKGROUND_TRANSPARENCY
 	panel.BorderSizePixel = 0
 	panel.Parent = gui
 
 	makeCorner(panel, 6)
 
 	local stroke = Instance.new("UIStroke")
-	stroke.Color = Color3.fromRGB(46, 61, 79)
+	stroke.Color = UiTheme.COLORS.Border
 	stroke.Thickness = 1.5
 	stroke.Transparency = 0.1
 	stroke.Parent = panel
@@ -73,7 +74,7 @@ local function buildUi(): ()
 	barTrack.Name = "BarTrack"
 	barTrack.Position = UDim2.fromScale(0, 0)
 	barTrack.Size = UDim2.fromScale(1, 0.28)
-	barTrack.BackgroundColor3 = Color3.fromRGB(27, 36, 48)
+	barTrack.BackgroundColor3 = UiTheme.COLORS.Panel
 	barTrack.BorderSizePixel = 0
 	barTrack.Parent = panel
 	makeCorner(barTrack, 4)
@@ -92,7 +93,7 @@ local function buildUi(): ()
 	label.Position = UDim2.fromScale(0, 0.42)
 	label.Size = UDim2.fromScale(1, 0.52)
 	label.BackgroundTransparency = 1
-	label.Font = Enum.Font.RobotoMono
+	label.Font = UiTheme.FONT
 	label.Text = "SUSPICION  0%  |  HIDDEN"
 	label.TextColor3 = STATE_COLORS.Hidden
 	label.TextScaled = true

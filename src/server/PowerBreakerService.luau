@@ -165,6 +165,7 @@ local function registerBreaker(instance: Instance): ()
 		return
 	end
 	local prompt = promptInstance :: ProximityPrompt
+	prompt.KeyboardKeyCode = SecurityConfig.INTERACTION_KEY_CODE
 
 	local referenceInstance: Instance? = nil
 	if instance:IsA("BasePart") then
@@ -216,6 +217,34 @@ end
 
 function PowerBreakerService.isBreakerDisabled(breakerId: string): boolean
 	return disabledBreakerIds[breakerId] == true
+end
+
+function PowerBreakerService.getSnapshots(): { Types.PowerBreakerSnapshot }
+	local byBreakerId: { [string]: Types.PowerBreakerSnapshot } = {}
+
+	for _, runtime in pairs(breakers) do
+		local isDisabled = runtime.used or disabledBreakerIds[runtime.breakerId] == true
+		local existing = byBreakerId[runtime.breakerId]
+		if existing == nil then
+			byBreakerId[runtime.breakerId] = {
+				breakerId = runtime.breakerId,
+				label = runtime.instance.Name,
+				isDisabled = isDisabled,
+			}
+		elseif isDisabled then
+			existing.isDisabled = true
+		end
+	end
+
+	local snapshots: { Types.PowerBreakerSnapshot } = {}
+	for _, snapshot in pairs(byBreakerId) do
+		table.insert(snapshots, snapshot)
+	end
+	table.sort(snapshots, function(a, b)
+		return a.breakerId < b.breakerId
+	end)
+
+	return snapshots
 end
 
 function PowerBreakerService.start(): ()

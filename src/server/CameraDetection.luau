@@ -75,6 +75,10 @@ function CameraDetection.findVisiblePlayers(view: DetectionView, players: { Play
 				raycastParams.IgnoreWater = true
 
 				local targetPoints: { Vector3 } = { root.Position }
+				local torso = character:FindFirstChild("UpperTorso")
+				if torso ~= nil and torso:IsA("BasePart") then
+					table.insert(targetPoints, torso.Position)
+				end
 				local head = character:FindFirstChild("Head")
 				if head ~= nil and head:IsA("BasePart") then
 					table.insert(targetPoints, head.Position)

@@ -1,0 +1,330 @@
+--!strict
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Spring = require(Shared.Spring)
+
+local FirstPersonController = require(script.Parent.FirstPersonController)
+local InputController = require(script.Parent.InputController)
+
+local TEMPLATE_FOLDER_NAME = "Viewmodels"
+local RIG_TEMPLATE_NAME = "PlaceholderViewmodel"
+local RENDER_BIND_NAME = "BlockBreachViewmodel"
+
+local BASE_FOV = 70
+local ADS_FOV = 56
+local ADS_SIGHT_DISTANCE = 1.2
+local WALK_SPEED_REFERENCE = 16
+
+local SPRING_FREQUENCY = 12
+local SPRING_DAMPING = 1
+local SWAY_FREQUENCY = 10
+local SWAY_DAMPING = 0.85
+local FOV_FREQUENCY = 9
+local FOV_DAMPING = 1
+
+local HIP_POSE = CFrame.new(0.34, -0.3, -1.24) * CFrame.Angles(math.rad(2), math.rad(-7), math.rad(-3))
+local HOLSTERED_POSE = CFrame.new(0.55, -1.25, -1.05) * CFrame.Angles(math.rad(-35), math.rad(10), math.rad(8))
+local TABLET_LOW_POSE = CFrame.new(0.46, -1.05, -1.22) * CFrame.Angles(math.rad(-28), math.rad(6), math.rad(4))
+
+local SWAY_POSITION_GAIN = 0.18
+local SWAY_ROTATION_GAIN = 1.15
+local SWAY_MAX_DELTA = 0.12
+local SWAY_POSITION_LIMIT = 0.035
+local SWAY_ROTATION_LIMIT = 0.055
+
+local BOB_FREQUENCY = 10
+local BOB_X = 0.018
+local BOB_Y = 0.014
+local BOB_YAW = 0.012
+local BOB_ROLL = 0.018
+
+local ViewmodelController = {}
+
+local started = false
+local equipped = true
+local tabletRaised = false
+local rig: Model? = nil
+local aimAttachment: Attachment? = nil
+local aimLocalCFrame = CFrame.identity
+
+local positionSpring: Spring.Spring<Vector3> = Spring.new(Vector3.zero, SPRING_FREQUENCY, SPRING_DAMPING)
+local rotationSpring: Spring.Spring<Vector3> = Spring.new(Vector3.zero, SPRING_FREQUENCY, SPRING_DAMPING)
+local swayPositionSpring: Spring.Spring<Vector3> = Spring.new(Vector3.zero, SWAY_FREQUENCY, SWAY_DAMPING)
+local swayRotationSpring: Spring.Spring<Vector3> = Spring.new(Vector3.zero, SWAY_FREQUENCY, SWAY_DAMPING)
+local fovSpring: Spring.Spring<number> = Spring.new(BASE_FOV, FOV_FREQUENCY, FOV_DAMPING)
+
+local bobPhase = 0
+local previousLookVector: Vector3? = nil
+local toggleWeaponConnection: RBXScriptConnection? = nil
+
+local function prepareRigParts(model: Model): ()
+	for _, descendant in ipairs(model:GetDescendants()) do
+		if descendant:IsA("BasePart") then
+			descendant.Anchored = true
+			descendant.CanCollide = false
+			descendant.CanQuery = false
+			descendant.CanTouch = false
+			descendant.CastShadow = false
+			descendant.Massless = true
+		end
+	end
+end
+
+local function localCFrameToPositionAndEuler(cframe: CFrame): (Vector3, Vector3)
+	local rx, ry, rz = cframe:ToOrientation()
+	return cframe.Position, Vector3.new(rx, ry, rz)
+end
+
+local function computeAdsPose(cameraCFrame: CFrame): CFrame
+	local desiredAimPosition = cameraCFrame.Position + cameraCFrame.LookVector * ADS_SIGHT_DISTANCE
+	local desiredAimCFrame = cameraCFrame.Rotation + desiredAimPosition
+	local rigWorldCFrame = desiredAimCFrame * aimLocalCFrame:Inverse()
+	return cameraCFrame:Inverse() * rigWorldCFrame
+end
+
+local function onRenderStep(deltaTime: number): ()
+	local currentRig = rig
+	local currentAim = aimAttachment
+	if not started or currentRig == nil or currentAim == nil then
+		return
+	end
+
+	local camera = Workspace.CurrentCamera
+	if camera == nil then
+		return
+	end
+
+	local dt = math.clamp(deltaTime, 0, 0.1)
+
+	local adsActive = equipped and not tabletRaised and InputController.isDown("Ads")
+	local poseCFrame: CFrame
+	if tabletRaised then
+		poseCFrame = TABLET_LOW_POSE
+	elseif not equipped then
+		poseCFrame = HOLSTERED_POSE
+	elseif adsActive then
+		poseCFrame = computeAdsPose(camera.CFrame)
+	else
+		poseCFrame = HIP_POSE
+	end
+
+	-- Mouse sway from camera look delta (ignores roll/lean changes).
+	local lookVector = camera.CFrame.LookVector
+	local rightVector = camera.CFrame.RightVector
+	local lookDelta = Vector3.zero
+	local previousLook = previousLookVector
+	if previousLook ~= nil then
+		local rawDelta = lookVector - previousLook
+		local yawDelta = math.clamp(rawDelta:Dot(rightVector), -SWAY_MAX_DELTA, SWAY_MAX_DELTA)
+		local pitchDelta = math.clamp(rawDelta.Y, -SWAY_MAX_DELTA, SWAY_MAX_DELTA)
+		lookDelta = Vector3.new(yawDelta, pitchDelta, 0)
+	end
+	previousLookVector = lookVector
+
+	local swayPositionTarget = Vector3.new(
+		-lookDelta.X * SWAY_POSITION_GAIN,
+		-lookDelta.Y * SWAY_POSITION_GAIN,
+		0
+	)
+	local swayRotationTarget = Vector3.new(
+		-lookDelta.Y * SWAY_ROTATION_GAIN,
+		lookDelta.X * SWAY_ROTATION_GAIN,
+		0
+	)
+	swayPositionSpring.Target = Vector3.new(
+		math.clamp(swayPositionTarget.X, -SWAY_POSITION_LIMIT, SWAY_POSITION_LIMIT),
+		math.clamp(swayPositionTarget.Y, -SWAY_POSITION_LIMIT, SWAY_POSITION_LIMIT),
+		0
+	)
+	swayRotationSpring.Target = Vector3.new(
+		math.clamp(swayRotationTarget.X, -SWAY_ROTATION_LIMIT, SWAY_ROTATION_LIMIT),
+		math.clamp(swayRotationTarget.Y, -SWAY_ROTATION_LIMIT, SWAY_ROTATION_LIMIT),
+		0
+	)
+	swayPositionSpring:Step(dt)
+	swayRotationSpring:Step(dt)
+
+	-- Walk bobbing.
+	local player = Players.LocalPlayer
+	local character = if player ~= nil then player.Character else nil
+	local root = if character ~= nil then character:FindFirstChild("HumanoidRootPart") else nil
+	local humanoid = if character ~= nil then character:FindFirstChildOfClass("Humanoid") else nil
+	local horizontalSpeed = 0
+	local isGrounded = false
+	if root ~= nil and root:IsA("BasePart") then
+		local velocity = root.AssemblyLinearVelocity
+		horizontalSpeed = Vector3.new(velocity.X, 0, velocity.Z).Magnitude
+	end
+	if humanoid ~= nil and humanoid.Health > 0 and humanoid.FloorMaterial ~= Enum.Material.Air then
+		isGrounded = true
+	end
+
+	local speedRatio = math.clamp(horizontalSpeed / WALK_SPEED_REFERENCE, 0, 1.4)
+	if isGrounded and speedRatio > 0.05 then
+		bobPhase += dt * BOB_FREQUENCY * math.min(speedRatio, 1)
+	else
+		speedRatio = 0
+	end
+
+	local bobWeight = speedRatio
+	if adsActive then
+		bobWeight *= 0.15
+	elseif tabletRaised or not equipped then
+		bobWeight = 0
+	end
+
+	local bobOffset = Vector3.new(
+		math.cos(bobPhase * 0.5) * BOB_X * bobWeight,
+		math.sin(bobPhase) * BOB_Y * bobWeight,
+		0
+	)
+	local bobRotation = Vector3.new(
+		math.sin(bobPhase) * BOB_ROLL * bobWeight,
+		math.cos(bobPhase * 0.5) * BOB_YAW * bobWeight,
+		math.sin(bobPhase * 0.5) * BOB_ROLL * 0.5 * bobWeight
+	)
+
+	-- Lean/crouch secondary motion.
+	local leanAlpha = FirstPersonController.getLeanAlpha()
+	local crouchAlpha = FirstPersonController.getCrouchAlpha()
+	local leanOffset = Vector3.new(0.035 * leanAlpha, -0.03 * crouchAlpha, 0)
+	local leanRotation = Vector3.new(0, 0, math.rad(-2.5) * leanAlpha)
+
+	local posePosition, poseRotation = localCFrameToPositionAndEuler(poseCFrame)
+	local swayScale = if adsActive then 0.2 else 1
+	local targetPosition = posePosition
+		+ swayPositionSpring.Value * swayScale
+		+ bobOffset
+		+ leanOffset
+	local targetRotation = poseRotation
+		+ swayRotationSpring.Value * swayScale
+		+ bobRotation
+		+ leanRotation
+
+	positionSpring.Target = targetPosition
+	rotationSpring.Target = targetRotation
+	positionSpring:Step(dt)
+	rotationSpring:Step(dt)
+
+	local localCFrame = CFrame.new(positionSpring.Value)
+		* CFrame.Angles(rotationSpring.Value.X, rotationSpring.Value.Y, rotationSpring.Value.Z)
+	currentRig:PivotTo(camera.CFrame * localCFrame)
+
+	fovSpring.Target = if adsActive then ADS_FOV else BASE_FOV
+	fovSpring:Step(dt)
+	camera.FieldOfView = math.clamp(fovSpring.Value, 1, 120)
+end
+
+function ViewmodelController.start(): ()
+	if started then
+		return
+	end
+
+	local viewmodelsFolder = ReplicatedStorage:WaitForChild(TEMPLATE_FOLDER_NAME)
+	local template = viewmodelsFolder:WaitForChild(RIG_TEMPLATE_NAME)
+	if not template:IsA("Model") then
+		error("[ViewmodelController] PlaceholderViewmodel must be a Model.")
+	end
+
+	local clone = template:Clone() :: Model
+	clone.Name = "PlayerViewmodel"
+	prepareRigParts(clone)
+
+	local root = clone:FindFirstChild("RigRoot")
+	if root ~= nil and root:IsA("BasePart") then
+		clone.PrimaryPart = root
+	end
+
+	local attachment = clone:FindFirstChild("AimPoint", true)
+	if attachment == nil or not attachment:IsA("Attachment") then
+		clone:Destroy()
+		error("[ViewmodelController] PlaceholderViewmodel is missing the AimPoint Attachment.")
+	end
+	local typedAttachment = attachment :: Attachment
+
+	local initialPivot = clone:GetPivot()
+	aimLocalCFrame = initialPivot:Inverse() * typedAttachment.WorldCFrame
+
+	local camera = Workspace.CurrentCamera
+	if camera == nil then
+		camera = Workspace:WaitForChild("Camera") :: Camera
+	end
+	clone.Parent = camera
+
+	positionSpring:SnapTo(HIP_POSE.Position)
+	local hipRx, hipRy, hipRz = HIP_POSE:ToOrientation()
+	rotationSpring:SnapTo(Vector3.new(hipRx, hipRy, hipRz))
+	swayPositionSpring:SnapTo(Vector3.zero)
+	swayRotationSpring:SnapTo(Vector3.zero)
+	fovSpring:SnapTo(BASE_FOV)
+	previousLookVector = camera.CFrame.LookVector
+	bobPhase = 0
+	equipped = true
+	tabletRaised = false
+
+	rig = clone
+	aimAttachment = typedAttachment
+	started = true
+
+	toggleWeaponConnection = InputController.getAction("ToggleWeapon").Pressed:Connect(function()
+		if tabletRaised then
+			return
+		end
+		equipped = not equipped
+	end)
+
+	RunService:BindToRenderStep(
+		RENDER_BIND_NAME,
+		Enum.RenderPriority.Camera.Value + 3,
+		onRenderStep
+	)
+end
+
+function ViewmodelController.setTabletRaised(raised: boolean): ()
+	tabletRaised = raised
+end
+
+function ViewmodelController.isEquipped(): boolean
+	return equipped
+end
+
+function ViewmodelController.isAdsActive(): boolean
+	return equipped and not tabletRaised and InputController.isDown("Ads")
+end
+
+function ViewmodelController.stop(): ()
+	if not started then
+		return
+	end
+
+	started = false
+	RunService:UnbindFromRenderStep(RENDER_BIND_NAME)
+
+	if toggleWeaponConnection ~= nil then
+		toggleWeaponConnection:Disconnect()
+		toggleWeaponConnection = nil
+	end
+
+	local currentRig = rig
+	rig = nil
+	aimAttachment = nil
+	previousLookVector = nil
+	if currentRig ~= nil then
+		currentRig:Destroy()
+	end
+
+	local camera = Workspace.CurrentCamera
+	if camera ~= nil then
+		camera.FieldOfView = BASE_FOV
+	end
+
+	equipped = true
+	tabletRaised = false
+end
+
+return ViewmodelController

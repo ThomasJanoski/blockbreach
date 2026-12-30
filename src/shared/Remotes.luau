@@ -7,6 +7,8 @@ local Types = require(script.Parent.Types)
 
 local REMOTES_FOLDER_NAME = "Remotes"
 local SUSPICION_UPDATED_NAME = "SuspicionUpdated"
+local SECURITY_STATE_UPDATED_NAME = "SecurityStateUpdated"
+local REQUEST_SECURITY_STATE_NAME = "RequestSecurityState"
 
 local Remotes = {}
 
@@ -25,8 +27,8 @@ local function getOrCreateFolder(): Folder
 	return folder
 end
 
-local function getOrCreateEvent(folder: Folder): RemoteEvent
-	local existing = folder:FindFirstChild(SUSPICION_UPDATED_NAME)
+local function getOrCreateEvent(folder: Folder, eventName: string): RemoteEvent
+	local existing = folder:FindFirstChild(eventName)
 	if existing ~= nil then
 		if existing:IsA("RemoteEvent") then
 			return existing
@@ -35,19 +37,37 @@ local function getOrCreateEvent(folder: Folder): RemoteEvent
 	end
 
 	local remoteEvent = Instance.new("RemoteEvent")
-	remoteEvent.Name = SUSPICION_UPDATED_NAME
+	remoteEvent.Name = eventName
 	remoteEvent.Parent = folder
 	return remoteEvent
 end
 
+local function waitForFolder(): Folder
+	return ReplicatedStorage:WaitForChild(REMOTES_FOLDER_NAME) :: Folder
+end
+
+local function waitForEvent(folder: Folder, eventName: string): RemoteEvent
+	local existing = folder:WaitForChild(eventName)
+	if not existing:IsA("RemoteEvent") then
+		error(string.format("[Remotes] Expected RemoteEvent named '%s'.", eventName))
+	end
+	return existing
+end
+
 local suspicionUpdated: RemoteEvent
+local securityStateUpdated: RemoteEvent
+local requestSecurityState: RemoteEvent
 
 if RunService:IsServer() then
 	local folder = getOrCreateFolder()
-	suspicionUpdated = getOrCreateEvent(folder)
+	suspicionUpdated = getOrCreateEvent(folder, SUSPICION_UPDATED_NAME)
+	securityStateUpdated = getOrCreateEvent(folder, SECURITY_STATE_UPDATED_NAME)
+	requestSecurityState = getOrCreateEvent(folder, REQUEST_SECURITY_STATE_NAME)
 else
-	local folder = ReplicatedStorage:WaitForChild(REMOTES_FOLDER_NAME) :: Folder
-	suspicionUpdated = folder:WaitForChild(SUSPICION_UPDATED_NAME) :: RemoteEvent
+	local folder = waitForFolder()
+	suspicionUpdated = waitForEvent(folder, SUSPICION_UPDATED_NAME)
+	securityStateUpdated = waitForEvent(folder, SECURITY_STATE_UPDATED_NAME)
+	requestSecurityState = waitForEvent(folder, REQUEST_SECURITY_STATE_NAME)
 end
 
 function Remotes.getSuspicionUpdated(): RemoteEvent
@@ -56,6 +76,22 @@ end
 
 function Remotes.publishSuspicion(player: Player, level: number, state: Types.SuspicionState): ()
 	suspicionUpdated:FireClient(player, level, state)
+end
+
+function Remotes.getSecurityStateUpdated(): RemoteEvent
+	return securityStateUpdated
+end
+
+function Remotes.getRequestSecurityState(): RemoteEvent
+	return requestSecurityState
+end
+
+function Remotes.publishSecurityState(snapshot: Types.SecuritySnapshot): ()
+	securityStateUpdated:FireAllClients(snapshot)
+end
+
+function Remotes.publishSecurityStateTo(player: Player, snapshot: Types.SecuritySnapshot): ()
+	securityStateUpdated:FireClient(player, snapshot)
 end
 
 return Remotes

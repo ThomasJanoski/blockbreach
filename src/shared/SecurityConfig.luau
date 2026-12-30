@@ -78,6 +78,7 @@ local SecurityConfig = {
 	MAX_INTERACTION_DISTANCE = 8,
 	INTERACTION_DISTANCE_MARGIN = 2,
 	INTERACTION_COOLDOWN = 1.5,
+	INTERACTION_KEY_CODE = Enum.KeyCode.F,
 }
 
 return SecurityConfig

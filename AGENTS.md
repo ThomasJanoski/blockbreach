@@ -10,6 +10,7 @@ Estética Voxel/Cubo com iluminação Future. Foco inicial (MVP): 1 mapa altamen
 - **SEMPRE** respeite `default.project.json` ao criar novos arquivos em `src/`.
 - Nunca use APIs antigas do Roblox (proibido `wait()`, `spawn()`, `delay()`, `BodyVelocity`, `BodyGyro`). Use `task.wait`, `task.spawn`, `LinearVelocity`, `AlignOrientation`, `Workspace:Raycast` e `RunService`.
 - Segurança máxima: NUNCA confie em dados enviados por `RemoteEvent` do cliente sem validação rigorosa no servidor.
+- Avatar e NPCs padrão: **R15** (usar `UpperTorso`/`HumanoidRootPart`/`Head`; Viewmodel FPS usa braços dedicados presos à câmera para animação procedural limpa).
 
 ## Regra de Ouro das Skills
 Antes de executar tarefas no Studio, modelagem 3D, UI ou sistemas em Luau, carregue a `skill` correspondente em `.opencode/skills/`.

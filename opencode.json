@@ -10,7 +10,7 @@
       "blockbench": {
         "type": "remote",
         "url": "http://localhost:3000/bb-mcp",
-        "disabled": false
+        "disabled": true
       }
     }
   }
