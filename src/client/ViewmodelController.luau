@@ -64,7 +64,7 @@ local tabletRaised = false
 local rig: Model? = nil
 local aimAttachment: Attachment? = nil
 local aimLocalCFrame = CFrame.identity
-local slidePart: BasePart? = nil
+local slideRoot: BasePart | Model? = nil
 local slideRestOffset = CFrame.identity
 local muzzleAttachment: Attachment? = nil
 local equippedListeners: { (boolean) -> () } = {}
@@ -262,11 +262,16 @@ local function onRenderStep(deltaTime: number): ()
 	local finalRigCFrame = camera.CFrame * localCFrame
 	currentRig:PivotTo(finalRigCFrame)
 
-	local slide = slidePart
+	local slide = slideRoot
 	if slide ~= nil and slide.Parent ~= nil then
-		slide.CFrame = finalRigCFrame
+		local slideCFrame = finalRigCFrame
 			* slideRestOffset
 			* CFrame.new(0, 0, WeaponFeedbackController.getSlideOffset())
+		if slide:IsA("BasePart") then
+			slide.CFrame = slideCFrame
+		else
+			slide:PivotTo(slideCFrame)
+		end
 	end
 	local muzzle = muzzleAttachment
 	if muzzle ~= nil then
@@ -312,14 +317,18 @@ function ViewmodelController.start(): ()
 	local muzzleInstance = clone:FindFirstChild("Muzzle", true)
 	if
 		slideInstance ~= nil
-		and slideInstance:IsA("BasePart")
+		and (slideInstance:IsA("BasePart") or slideInstance:IsA("Model"))
 		and muzzleInstance ~= nil
 		and muzzleInstance:IsA("Attachment")
 	then
-		slidePart = slideInstance
-		slideRestOffset = initialPivot:Inverse() * slideInstance.CFrame
+		local resolvedSlide = slideInstance :: BasePart | Model
+		local slideWorldCFrame = if resolvedSlide:IsA("BasePart")
+			then resolvedSlide.CFrame
+			else (resolvedSlide :: Model):GetPivot()
+		slideRoot = resolvedSlide
+		slideRestOffset = initialPivot:Inverse() * slideWorldCFrame
 		muzzleAttachment = muzzleInstance
-		WeaponFeedbackController.bindViewmodel(clone, slideInstance, slideRestOffset, muzzleInstance)
+		WeaponFeedbackController.bindViewmodel(clone, resolvedSlide, slideRestOffset, muzzleInstance)
 	else
 		warn("[ViewmodelController] PlaceholderCarbine is missing Slide or Muzzle.")
 	end
@@ -414,7 +423,7 @@ function ViewmodelController.stop(): ()
 	local currentRig = rig
 	rig = nil
 	aimAttachment = nil
-	slidePart = nil
+	slideRoot = nil
 	slideRestOffset = CFrame.identity
 	muzzleAttachment = nil
 	previousLookVector = nil

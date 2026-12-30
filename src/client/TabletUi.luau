@@ -27,7 +27,7 @@ type RowWidgets = {
 	chipText: TextLabel,
 }
 
-local CANVAS_SIZE = Vector2.new(512, 320)
+local CANVAS_SIZE = Vector2.new(512, 294)
 local ROW_HEIGHT = 44
 local COLORS = UiTheme.COLORS
 local STATUS_COLORS = UiTheme.STATUS_COLORS
@@ -176,7 +176,7 @@ function TabletUi.create(screenPart: BasePart): TabletUiHandle
 	surfaceGui.Name = "TacticalTabletGui"
 	surfaceGui.ResetOnSpawn = false
 	surfaceGui.Adornee = screenPart
-	surfaceGui.Face = Enum.NormalId.Back
+	surfaceGui.Face = Enum.NormalId.Front
 	surfaceGui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
 	surfaceGui.CanvasSize = CANVAS_SIZE
 	surfaceGui.LightInfluence = 0

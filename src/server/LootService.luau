@@ -27,10 +27,11 @@ type LootRuntime = {
 	lootName: string,
 	lootValue: number,
 	lootWeight: number,
-	spawnCFrame: CFrame,
+	spawnPivot: CFrame,
 	relativeCFrames: { [BasePart]: CFrame },
 	originalVisuals: { [BasePart]: PartVisual },
-	localMinY: number,
+	baseOffsetY: number,
+	dropRadius: number,
 	state: Types.LootItemState,
 	carrier: Player?,
 	connections: { RBXScriptConnection },
@@ -233,10 +234,17 @@ local function setRuntimeVisible(runtime: LootRuntime, visible: boolean): ()
 	end
 end
 
-local function moveRuntime(runtime: LootRuntime, rootCFrame: CFrame): ()
-	for part, relativeCFrame in pairs(runtime.relativeCFrames) do
-		if part.Parent ~= nil then
-			part.CFrame = rootCFrame * relativeCFrame
+local function moveRuntime(runtime: LootRuntime, pivotCFrame: CFrame): ()
+	local instance = runtime.instance
+	if instance:IsA("Model") then
+		instance:PivotTo(pivotCFrame)
+	elseif instance:IsA("BasePart") then
+		instance.CFrame = pivotCFrame
+	else
+		for part, relativeCFrame in pairs(runtime.relativeCFrames) do
+			if part.Parent ~= nil then
+				part.CFrame = pivotCFrame * relativeCFrame
+			end
 		end
 	end
 end
@@ -292,33 +300,22 @@ local function registerLootItem(instance: Instance): ()
 		return
 	end
 
-	local spawnCFrame = referencePart.CFrame
-	local inverseSpawn = spawnCFrame:Inverse()
+	local spawnPivot = if instance:IsA("Model") or instance:IsA("BasePart")
+		then instance:GetPivot()
+		else referencePart.CFrame
+	local inverseSpawnPivot = spawnPivot:Inverse()
 	local relativeCFrames: { [BasePart]: CFrame } = {}
 	local originalVisuals: { [BasePart]: PartVisual } = {}
-	local localMinY = math.huge
 
 	for _, descendant in ipairs(instance:GetDescendants()) do
 		if descendant:IsA("BasePart") then
 			local part = descendant :: BasePart
-			local relative = inverseSpawn * part.CFrame
-			relativeCFrames[part] = relative
+			relativeCFrames[part] = inverseSpawnPivot * part.CFrame
 			originalVisuals[part] = {
 				transparency = part.Transparency,
 				canQuery = part.CanQuery,
 				canTouch = part.CanTouch,
 			}
-			local half = part.Size * 0.5
-			for _, sx in ipairs({ -1, 1 }) do
-				for _, sy in ipairs({ -1, 1 }) do
-					for _, sz in ipairs({ -1, 1 }) do
-						local corner = relative * Vector3.new(sx * half.X, sy * half.Y, sz * half.Z)
-						if corner.Y < localMinY then
-							localMinY = corner.Y
-						end
-					end
-				end
-			end
 		end
 	end
 
@@ -329,11 +326,18 @@ local function registerLootItem(instance: Instance): ()
 			canQuery = instance.CanQuery,
 			canTouch = instance.CanTouch,
 		}
-		local half = instance.Size * 0.5
-		localMinY = -half.Y
 	end
-	if localMinY == math.huge then
-		localMinY = 0
+
+	local baseOffsetY = referencePart.Size.Y * 0.5
+	local dropRadius = math.sqrt(
+		(referencePart.Size.X * 0.5) ^ 2 + (referencePart.Size.Z * 0.5) ^ 2
+	)
+	local boundingBoxOk, bboxCFrame, bboxSize = pcall(function()
+		return instance:GetBoundingBox()
+	end)
+	if boundingBoxOk and bboxCFrame ~= nil and bboxSize ~= nil then
+		baseOffsetY = spawnPivot.Position.Y - (bboxCFrame.Position.Y - bboxSize.Y * 0.5)
+		dropRadius = math.sqrt((bboxSize.X * 0.5) ^ 2 + (bboxSize.Z * 0.5) ^ 2)
 	end
 
 	local runtime: LootRuntime = {
@@ -343,10 +347,11 @@ local function registerLootItem(instance: Instance): ()
 		lootName = lootNameValue,
 		lootValue = lootValueValue,
 		lootWeight = lootWeightValue,
-		spawnCFrame = spawnCFrame,
+		spawnPivot = spawnPivot,
 		relativeCFrames = relativeCFrames,
 		originalVisuals = originalVisuals,
-		localMinY = localMinY,
+		baseOffsetY = baseOffsetY,
+		dropRadius = dropRadius,
 		state = LootConfig.STATES.AVAILABLE,
 		carrier = nil,
 		connections = {},
@@ -521,9 +526,7 @@ local function computeDropCFrame(runtime: LootRuntime, character: Model, root: B
 	params.IgnoreWater = true
 
 	local origin = root.Position
-	local halfX = runtime.referencePart.Size.X * 0.5
-	local halfZ = runtime.referencePart.Size.Z * 0.5
-	local itemRadius = math.sqrt(halfX * halfX + halfZ * halfZ) + 0.05
+	local itemRadius = runtime.dropRadius + 0.05
 	local minApproachDot = 0.25
 	-- Probe past the drop point and correct for the hit normal so even an angled wall
 	-- keeps the whole item footprint outside the wall.
@@ -551,8 +554,8 @@ local function computeDropCFrame(runtime: LootRuntime, character: Model, root: B
 		return nil
 	end
 
-	local _, spawnYaw, _ = runtime.spawnCFrame:ToOrientation()
-	local supportY = floorHit.Position.Y - runtime.localMinY + LootConfig.INTERACTION.DROP_FLOOR_CLEARANCE
+	local _, spawnYaw, _ = runtime.spawnPivot:ToOrientation()
+	local supportY = floorHit.Position.Y + runtime.baseOffsetY + LootConfig.INTERACTION.DROP_FLOOR_CLEARANCE
 	return CFrame.new(flatPoint.X, supportY, flatPoint.Z) * CFrame.Angles(0, spawnYaw, 0)
 end
 
@@ -631,7 +634,7 @@ end
 local function releasePlayerItems(player: Player, record: PlayerRecord, resetSecured: boolean): ()
 	for _, runtime in ipairs(record.carried) do
 		if runtime.carrier == player then
-			moveRuntime(runtime, runtime.spawnCFrame)
+			moveRuntime(runtime, runtime.spawnPivot)
 			setRuntimeState(runtime, LootConfig.STATES.AVAILABLE, nil)
 		end
 	end
@@ -775,7 +778,7 @@ end
 
 function LootService.resetForRound(): ()
 	for _, runtime in pairs(itemsByInstance) do
-		moveRuntime(runtime, runtime.spawnCFrame)
+		moveRuntime(runtime, runtime.spawnPivot)
 		setRuntimeState(runtime, LootConfig.STATES.AVAILABLE, nil)
 	end
 

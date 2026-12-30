@@ -41,7 +41,7 @@ export type ShotListener = (adsActive: boolean) -> ()
 
 type ViewmodelBinding = {
 	rig: Model,
-	slide: BasePart,
+	slide: BasePart | Model,
 	slideRestOffset: CFrame,
 	muzzle: Attachment,
 }
@@ -96,7 +96,7 @@ end
 
 function WeaponFeedbackController.bindViewmodel(
 	rig: Model,
-	slide: BasePart,
+	slide: BasePart | Model,
 	slideRestOffset: CFrame,
 	muzzle: Attachment
 ): ()

@@ -133,6 +133,10 @@ local function getReferencePart(instance: Instance): BasePart?
 	if instance:IsA("BasePart") then
 		return instance
 	end
+	local primary = if instance:IsA("Model") then instance.PrimaryPart else nil
+	if primary ~= nil then
+		return primary
+	end
 	for _, descendant in ipairs(instance:GetDescendants()) do
 		if descendant:IsA("BasePart") then
 			return descendant

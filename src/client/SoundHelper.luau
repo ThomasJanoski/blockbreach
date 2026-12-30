@@ -71,7 +71,7 @@ local function makeProbe(assetId: string, slotName: string, looped: boolean): Au
 	local player = Instance.new("AudioPlayer")
 	player.Name = "BlockBreachSfx_" .. slotName
 	player.Asset = assetId
-	player.Looped = looped
+	player.Looping = looped
 	return player
 end
 

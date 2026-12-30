@@ -20,8 +20,11 @@ local RENDER_BIND_NAME = "BlockBreachTablet"
 local SPRING_FREQUENCY = 11
 local SPRING_DAMPING = 1
 
-local RAISED_POSE = CFrame.new(0, -0.12, -1.3) * CFrame.Angles(math.rad(-6), 0, 0)
-local STOWED_POSE = CFrame.new(0, -1.25, -0.9) * CFrame.Angles(math.rad(35), 0, 0)
+-- The tablet template is authored with its screen facing local -Z (Front face),
+-- so both poses apply a 180 degree yaw to turn the screen toward the camera.
+local SCREEN_FACING_YAW = CFrame.Angles(0, math.pi, 0)
+local RAISED_POSE = CFrame.new(0, -0.12, -1.3) * CFrame.Angles(math.rad(-6), 0, 0) * SCREEN_FACING_YAW
+local STOWED_POSE = CFrame.new(0, -1.25, -0.9) * CFrame.Angles(math.rad(35), 0, 0) * SCREEN_FACING_YAW
 
 local TabletController = {}
 
